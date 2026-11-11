@@ -1,6 +1,9 @@
 # Protocol
 
-Status: draft, 2026-11-11. Nothing described here has been built yet.
+Status: draft, 2026-11-11. The daemon implements what the first milestone
+needs: the file, the control socket apart from approval and sealing, the
+gateway apart from session ports, sealed values and wrap, and the identity
+token.
 
 The [design](design.md) says what grants does. This document pins down the
 things that separate programs have to agree on:
@@ -232,8 +235,18 @@ On `declare` the daemon:
 
 ```
 {"id": 1, "ok": {"app": "finance-aggregator", "task": "dev",
-                 "url": "http://127.0.0.1:7465/t/gt1k3..."}}
+                 "url": "http://127.0.0.1:7465/t/gt1k3...",
+                 "env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:7465/t/gt1k3.../llm.claude",
+                         "ANTHROPIC_API_KEY": "grants-placeholder"}}}
 ```
+
+`env` is what the task's `:env` asks a launcher to set, worked out from the
+same reading of the file as the task itself: each variable, with the
+gateway's base URL for its grant and the suffix if it has one. When a
+variable points at an Anthropic grant, `env` also sets `ANTHROPIC_API_KEY`
+to the placeholder, unless the file sets that variable itself. An SDK that
+has a base URL and no key would otherwise go looking for a real one.
+`grants run` sets these and `GRANTS_TASK_URL`. The library ignores `env`.
 
 The task exists for as long as this connection stays open. A connection holds
 at most one task, and a second `declare` on it is an error. When the
@@ -391,7 +404,11 @@ The library takes a task URL from `GRANTS_TASK_URL` or from `declare`, makes
 this one request, and builds every reference from the answer. It uses the
 same code inside a sandbox and outside one. A deref of a grant that isn't
 ready fails with the problem's code and message. The library asks again when
-it has to declare again.
+it has to declare again, and before it reports that a grant isn't ready, so
+a grant the owner has just set up works at the next deref.
+
+Only `GET` is answered at the task's URL. Any other method there is refused
+with `operation_not_allowed`.
 
 A grant isn't ready when a slot has no sealed value (`not_sealed`), when a
 sealed value was sealed for something else (`binding_mismatch`), when a
@@ -490,7 +507,9 @@ Every header the client sent is forwarded, except these, which are removed:
 
 Then the gateway sets `Host` to the grant's host and adds the grant's own
 credential headers. A header the client sent twice, or in a different case,
-is removed entirely before the grant's is added. The removal of hop-by-hop
+is removed entirely before the grant's is added. Names are compared in lower
+case with an underscore read as a hyphen, because some servers read
+`X_Api_Key` as `X-Api-Key`. The removal of hop-by-hop
 headers happens first, so a client's `Connection: authorization` can't remove
 the credential.
 
@@ -506,7 +525,7 @@ that an SDK which insists on a key has one.
 
 A request for a task or a grant is accepted only if its `Host` is
 `127.0.0.1:<port>`, `localhost:<port>`, or `[::1]:<port>` for the port it
-arrived on. A request
+arrived on, compared exactly. A request
 that carries `Origin`, or `Sec-Fetch-Site` with any value, is refused. The
 gateway never sends an `Access-Control-` header and removes them from
 responses.
@@ -556,6 +575,10 @@ Then:
   between bytes of a body, with no limit on total time. When the client goes
   away, the request to the provider is cancelled.
 - The gateway never retries.
+- A response that fails after it has started, because the provider stopped,
+  a wait ran out, or the task ended, ends with the connection dropped. A
+  client can't then take a cut-off stream for a whole one. A task that ends
+  before the response starts gets `task_token_invalid`.
 
 ### 3.9 The gateway's own errors
 
@@ -619,10 +642,11 @@ file. If the host, the bound, or any header and template the slot appears in
 has changed, the grant isn't ready, with `binding_mismatch`, and the owner
 seals the value again.
 
-To the provider the gateway speaks HTTPS on port 443, with normal certificate
-checks and no way to turn them off. It ignores proxy settings in its own
-environment. When it connects, it refuses an address that is loopback,
-private, link-local, or an IPv6 form that embeds an IPv4 address, checked on
+To the provider the gateway speaks HTTP/1.1 over TLS on port 443, with normal
+certificate checks and no way to turn them off. It ignores proxy settings in
+its own environment. When it connects, it refuses an address that is
+loopback, private, link-local, in the range carriers and VPNs share
+(`100.64.0.0/10`), or an IPv6 form that embeds an IPv4 address, checked on
 the address it's about to connect to and not on the DNS answer.
 
 ### 3.11 Session ports
@@ -729,6 +753,7 @@ Everything is under `~/Library/Application Support/grants/`, mode 0700.
 | `sealed/<app>/<segment>.<slot>.json` | One sealed record each |
 | `state.json` | The issuer's URL, each application's approved hash and canonical form, and each grant's provider ids |
 | `log.jsonl` | One JSON object per line. Rotated at 10 MiB, with one old file kept |
+| `stderr.log` | What the daemon wrote to standard error, which is where it says why it couldn't start |
 
 Files are mode 0600 and are replaced by writing a new file and renaming it.
 The approved canonical form is kept whole, so `policy` can show what changed.

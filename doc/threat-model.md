@@ -1,7 +1,8 @@
 # Threat model
 
-Status: draft, 2026-11-11. Nothing has been built yet, so every protection
-described here is a design intention. The [design](design.md) describes the
+Status: draft, 2026-11-11. The first milestone's code is written and has
+only run against a stand-in for a provider, so every protection described
+here is still a design intention. The [design](design.md) describes the
 mechanism. This document covers what the design protects, where its
 boundaries are, and what it leaves exposed.
 

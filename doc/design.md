@@ -1,6 +1,7 @@
 # Grants: design
 
-Status: draft, 2026-11-11. Nothing described here has been built yet.
+Status: draft, 2026-11-11. The first milestone's code is written, and
+[plan.md](plan.md) says how far it has got.
 
 This document describes how grants works. The other documents cover the rest:
 

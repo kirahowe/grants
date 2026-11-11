@@ -124,6 +124,7 @@ of this was tested directly.
 | Node's `fetch` sends `Origin` to a local server | No. It sends `Sec-Fetch-Mode` only | Tested |
 | stripe-node accepts a base URL with a path | False. It takes a host, a port, and a protocol | Read |
 | Babashka can open a Unix socket | Yes | Tested |
+| A JVM's own HTTP client sends nothing the gateway refuses | False by default. For a plain `http` URL, `java.net.http.HttpClient` offers an upgrade to HTTP/2 with an `Upgrade` header, and the gateway refuses that header. Told to use HTTP/1.1, it works. clj-http, which finance-aggregator uses, never offers the upgrade | Tested with the Clojure library's client against the built gateway. clj-http read, not run |
 
 ## The applications
 

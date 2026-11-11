@@ -1,6 +1,8 @@
 # Plan
 
-Status: 2026-11-11. Nothing has been built.
+Status: 2026-11-11. The first milestone's code is written and passes its
+tests against a stand-in for Anthropic. It hasn't run against Anthropic,
+under launchd, or with a key in the Secure Enclave.
 
 This document says what to build first, in what order, and how to tell each
 step worked. It replaces an earlier list of gaps to settle, which a review on
@@ -28,10 +30,41 @@ still claimed too strongly. What all of that settled:
 - finance-aggregator's `bb dev` is its live instance, so its move happens in
   two stages.
 
-One thing decides whether the project is worth starting, and only the owner
-can check it.
+One thing decides whether the project is worth continuing, and only the
+owner can check it.
 
-## Before any code
+## How far the build has got
+
+Written at the end of the first build session, 2026-11-11.
+
+The code was started without waiting for the Anthropic check. The reader,
+the gateway, and the control socket are needed whichever way that check
+comes out: if it fails, they are most of the gateway in front of sealed keys
+that the next section describes.
+
+| Part of milestone 1 | State |
+| --- | --- |
+| The strict reader, the schema, the canonical form and its hash | Built. Every file case in [vectors.md](vectors.md) passes, and the canonical forms agree with a second implementation |
+| The gateway's request path | Built. Every request case passes against a real listener |
+| The control socket: `hello`, `declare`, `issuer`, `register`, `test`, `status`, `log` | Built |
+| Identity tokens and the Anthropic exchange | Built, and tested against a stand-in. A token from this code verifies under OpenSSL |
+| The enclave signing key | Built. It compiles and links, and hasn't been run |
+| The daemon as a launchd agent | Built. It has run on its own sockets, and not under launchd |
+| `grants init`, `doctor`, `log`, and `run` | Built. `init` installs the agent after asking, and its Anthropic step is done by hand for now |
+| The Clojure library | Built, and tested against the real daemon |
+| finance-aggregator's first-stage changes | Not started |
+
+Three things need the owner before anything else can be learned, and
+[handoff.md](handoff.md) lists them in order: the Anthropic check, one run
+of the enclave test, and `grants init` in finance-aggregator. Until then
+none of milestone 1's "It worked if" items that involve a real provider, a
+locked screen, or finance-aggregator has been checked.
+
+The first build is narrower than milestone 1 in one way. An `:http` grant
+reports `unsupported`, because sealing is milestone 2. Its task still
+starts, and the task's other grants work.
+
+## Checks only the owner can run
 
 ### The check that decides the project
 
@@ -260,25 +293,28 @@ the fourth.
 daemon/                       one Go module with no third-party modules
   cmd/grants/                 the command, and the daemon as a subcommand
   internal/edn/               the strict reader
-  internal/policy/            schema, canonical form, hash, differences
+  internal/policy/            schema, canonical form, hash, paths and :allow
   internal/control/           the control socket
-  internal/gateway/           listener, checks, :allow, headers, forwarding
-  internal/issuer/            tasks, identity tokens, readiness
+  internal/gateway/           checks, headers, forwarding, the guarded transport
+  internal/issuer/            tasks, identity tokens, readiness, credentials
   internal/providers/anthropic/
-  internal/seal/              sealed records
   internal/store/             what's kept on disk, and the log
-  internal/launcher/          run, agent, the generated settings
+  internal/daemon/            puts the parts together
   internal/keystore/          an interface, with a software key for tests
   internal/darwin/            the bridge to the Swift library, launchd sockets, peer checks
   native/                     Swift: enclave keys now; window, Touch ID, keychain later
-  packaging/                  launchd description, build script
+  packaging/                  the build script
 clj/                          the Clojure library: one namespace, grants.core
 conformance/                  fixtures from vectors.md
 doc/  spike/
 ```
 
-Everything outside `internal/darwin` builds and tests on any machine with the
-software key, behind a build tag, so most tests never touch the enclave.
+`internal/seal` comes with the second milestone, and the launcher for agent
+sessions with the third.
+
+A bare `go build` makes a development build, which holds its keys in
+software, so every package builds and tests without the enclave. The enclave
+code is behind the `enclave` build tag, which `packaging/build.sh` sets.
 
 The library depends on a JSON library and nothing else. It needs a JDK with
 Unix-domain sockets, which the applications already have.

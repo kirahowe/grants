@@ -1,6 +1,7 @@
 # Use cases
 
-Status: draft, 2026-11-11. Nothing described here has been built yet.
+Status: draft, 2026-11-11. No application uses grants yet. The section on
+horizon is out of date, and says so.
 
 The [design](design.md) is judged against three applications and against the
 way their owner runs coding agents. Two of the applications exist and hold
@@ -398,6 +399,13 @@ a service that mints tokens for a logged-in person, and
 application.
 
 ## horizon
+
+This section describes horizon as it was first imagined, and it is out of
+date. On 2026-11-11 horizon became a local-first application: a Rust core, a
+TypeScript interface, and two small Rust servers on Fly.io. It has no Plaid,
+and its one provider is Anthropic. Its notes for grants ask for things this
+design doesn't have, and [handoff.md](handoff.md) lists them. The section is
+left as it was until the owner has decided on those.
 
 A new application in Clojure. It will call language models and will probably
 use Plaid. It has no repository yet.

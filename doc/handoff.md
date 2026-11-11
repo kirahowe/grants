@@ -1,96 +1,183 @@
-# Handoff: starting the build
+# Handoff: after the first build session
 
-Written 2026-11-11, at the end of the session that reviewed the design.
-Nothing has been built. These notes are for whoever picks the work up in a
-fresh session: what state things are in, what to do first, and what the
-other documents don't say.
+Written 2026-11-11, at the end of the session that started the build. These
+notes are for whoever picks the work up next: what exists, what has and
+hasn't been run, what the owner has to do before the next step, and what
+the other documents don't say.
 
 ## Where things stand
 
-The design was tested against the owner's machine and the two real
-applications, simplified, and read twice more by fresh reviewers. The
-documents now agree with each other and with what was found.
+The first milestone's code is written. Read [plan.md](plan.md) first: its
+section "How far the build has got" has the state of each part.
 
-Read in this order:
+What exists:
 
-1. [plan.md](plan.md): what to build, in what order, and how to tell each
-   step worked.
-2. [design.md](design.md): how it works and why. Its Decisions section is the
-   short version of the review.
-3. [protocol.md](protocol.md) and [vectors.md](vectors.md): what the code has
-   to do, exactly. Read these when you start on the part they cover.
-4. [use-cases.md](use-cases.md): what each application needs changed.
-5. [checks.md](checks.md) and [threat-model.md](threat-model.md) when a
-   question comes up about what is known or what is protected.
+- `daemon/`, one Go module with no third-party modules. `internal/edn` and
+  `internal/policy` read and check `grants.edn`. `internal/issuer` turns a
+  process into a task and holds its credentials. `internal/gateway` checks
+  and forwards requests. `internal/control` is the control socket.
+  `internal/daemon` puts them together, and `cmd/grants` is the command.
+- `daemon/native`, the Swift library for the Secure Enclave, and
+  `daemon/packaging/build.sh`, which builds the real binary.
+- `clj/`, the Clojure library.
+- `conformance/`, the cases from [vectors.md](vectors.md) as fixtures.
 
-The review changed the design in ways the owner has seen in summary and
-hasn't read in full. If any of these turns out to be unwanted, say so before
-building on it: profiles were dropped in favour of separately named grants,
-every grant on a laptop goes through the gateway, the remote minter and
-browser callers were set aside, and the first version is an unsigned build
-with no fingerprints.
+What has been run: every package's tests, with the race detector. The tests
+use a stand-in for Anthropic, a local TLS server that plays the token
+endpoint and the API. `internal/daemon` has a test that goes the whole way:
+setup over the control socket, a declared task, and a request through the
+gateway. `cmd/grants` builds the command and drives it against a daemon
+started with `--standalone`.
+
+What has not been run:
+
+- Anything against Anthropic. The hand check in
+  [spike/anthropic-federation](../spike/anthropic-federation/) is still
+  open, and the rows in [checks.md](checks.md) still say so.
+- The enclave code. It compiles and links. No key has been made with it.
+- The daemon under launchd, and so `grants init`'s install step.
+- The library inside finance-aggregator.
+
+Two builds come out of the same source. `daemon/packaging/build.sh` makes
+the unsigned build, with its keys in the enclave. A bare `go build` makes a
+development build that keeps its keys in files. The daemon says which it is
+in `hello` and `status`, `grants doctor` repeats it, and `grants init`
+refuses to install a development build.
 
 ## What happens next
 
-### 1. The owner runs the Anthropic check
+### 1. The owner's steps, in order
 
-[spike/anthropic-federation](../spike/anthropic-federation/) decides whether
-the project goes ahead. It needs the owner's Console admin login, so an
-agent can't run it. When it's done:
+Each of these is done at the owner's own terminal, outside an agent
+session.
 
-- Record each result in [checks.md](checks.md), replacing the rows marked
-  open.
-- If a result is one of those listed under "What could change the plan" in
-  [plan.md](plan.md), make that change to the documents before any code.
-- Keep the ids it produces only if the test workspace is kept. The real
-  setup is done by `grants init` later.
+1. Run the Anthropic check, as the last handoff said. Record each result in
+   [checks.md](checks.md). If a result is one of those under "What could
+   change the plan" in [plan.md](plan.md), change the documents before
+   going on. Keep the test workspace's ids if you want to use them in step
+   4.
+2. Run `daemon/packaging/build.sh check-enclave`. It builds
+   `daemon/build/grants` and runs the one test that makes keys in the
+   Secure Enclave. It keeps nothing: the stored forms are in memory and go
+   when the test exits. If it fails, the fallback in plan.md is the route
+   through Security.framework.
+3. In finance-aggregator, add a `grants.edn` (its use case in
+   [use-cases.md](use-cases.md) has the file) and run
+   `~/code/projects/grants/daemon/build/grants init`. It shows what it will
+   install and asks first: a launchd description in
+   `~/Library/LaunchAgents`, and the daemon's directory under
+   `~/Library/Application Support/grants`. Then it prints this machine's
+   issuer URL and public key, says what to create at Anthropic, and asks
+   for the four ids.
+4. `grants doctor` should then report `:llm/claude` as ok, and `grants log`
+   should show the test exchange.
 
-### 2. Milestone 1, in a workable order
+### 2. Then, with an agent
 
-1. Lay out the repository as [plan.md](plan.md) describes.
-2. Turn the tables in [vectors.md](vectors.md) into fixture files. They come
-   first, because the reader and the gateway are done when the cases pass.
-3. Write the strict reader and the schema check against the file cases.
-4. Build the enclave library and its bridge, starting from
-   [spike/enclave-go-swift](../spike/enclave-go-swift/). It has to create a
-   key, restore it from its stored form in a later process, and sign. Write
-   the software-key twin at the same time, so every other package can be
-   tested without the enclave.
-5. Sign an identity token and exchange it, against a registration made by
-   hand as in the Anthropic check.
-6. Build the gateway's request path with the built-in Anthropic rules, and
-   run the gateway cases against the real listener.
-7. Build the control socket, the launchd agent, and the `grants` command.
-8. Write the Clojure library.
-9. Make finance-aggregator's first-stage changes.
+1. finance-aggregator's first-stage changes. The table below says where
+   they land.
+2. The rest of milestone 1's "It worked if" list in plan.md. Most of it is
+   observation: a locked screen, a restarted daemon, a one-minute
+   credential, the Console's history.
+3. Make `grants init` do Anthropic's setup itself through the `ant`
+   command. The request bodies in the hand check have never been run, so
+   this waits for step 1 above.
+4. Milestone 2.
 
 ### 3. Decisions waiting on the owner
 
-The table in [plan.md](plan.md) lists them with a recommendation for each.
-The owner has said an Apple Developer Program membership isn't off the
-table. Nothing else has been decided.
+The table in [plan.md](plan.md) still stands. The build added these.
+
+Choices the build made where the documents were silent. Each is in
+[protocol.md](protocol.md) now, and each is easy to change while nothing
+depends on it:
+
+- The reader refuses every control character except tab, line feed, and a
+  carriage return before a line feed, in strings and comments too. A lone
+  carriage return or an escape sequence would let later text overwrite what
+  a reviewer sees in a terminal.
+- A host's last label can't be `0x` followed by hex digits. The system
+  resolver reads `0x7f.0.0.0x1` as `127.0.0.1`.
+- The text in an `:attach` template is printable ASCII only, so a template
+  can't add a header line.
+- The canonical form mirrors the file as written. Two spellings of the same
+  template hash differently.
+- The reply to `declare` carries the task's `:env`, worked out by the
+  daemon, so `grants run` doesn't read the file a second time.
+- `register` takes a directory, like every other operation, and not an
+  application's name.
+- A machine's issuer URL defaults to a name under `issuer.grants.invalid`
+  with a random part. `grants init --issuer-url` sets another, once.
+- An `:http` grant reports `unsupported` until milestone 2 can seal a key.
+- The launchd label and the code-signing identifier are
+  `com.kirahowe.grants`. The name is still an open question.
+- The Clojure library asks the gateway again before it reports that a
+  grant isn't ready, so a REPL doesn't need a restart after `grants init`.
+  It keeps the process's task in a namespace made at run time, which a code
+  reload leaves alone.
+
+One choice the build left for the owner. The gateway refuses any request
+with an `Upgrade` header, and the JDK's own HTTP client sends one by default
+on a plain `http` URL, to offer HTTP/2. The library and clj-http are
+unaffected, but an application that uses `java.net.http.HttpClient` or hato
+gets `bad_header` until it asks for HTTP/1.1. The gateway could ignore an
+offer of `h2c` and still refuse every other `Upgrade`. That is safe, because
+the header is never forwarded, and it is one more rule.
+
+Design input from horizon. The session working on horizon sent notes on
+2026-11-11, at the owner's request, and the owner wants to discuss them
+before anything changes. Horizon is no longer the Clojure application in
+[use-cases.md](use-cases.md): it is local-first, with a Rust core, a
+TypeScript interface, and two small Rust servers on Fly.io. It has no Plaid,
+and its one provider is Anthropic. It asks for:
+
+1. A production path for services that aren't Clojure. Its suggestion is to
+   run the gateway beside the service, with the platform's workload
+   identity standing where the enclave key stands on a laptop.
+2. A sign grant beside the wrap grant, for signing reference data that
+   devices verify.
+3. A database credential for Postgres.
+4. A clear line that grants issues to tasks and never to a product's
+   customers.
+5. The bound carried into production, so a live key in a platform's secret
+   store shows up in review.
+
+The notes are in the horizon repository at `docs/plans/notes-for-grants.md`.
+Nothing built so far rules the first one out: the gateway asks for
+credentials through one interface and signs through another, and neither
+knows about the enclave.
 
 ## Things the other documents don't say
 
-Build details the review found by building small proofs:
+The notes from the last handoff about building still hold: sign again after
+Go's linker, pass the Swift library in `CGO_LDFLAGS`, create enclave keys
+"after first unlock", and the Anthropic CLI is `anthropics/tap/ant`. The
+build script does the first three.
 
-- Go's linker signs its output with the identifier `a.out`. Sign again with
-  `codesign -f -s - -o runtime -i <identifier>`, which also turns on the
-  hardened runtime.
-- Go refuses a Swift static library named on a `#cgo LDFLAGS` line. Pass it
-  in the `CGO_LDFLAGS` variable from a build script.
-- Reading the peer's user id on a Unix socket, and taking over launchd's
-  sockets, both need cgo. Neither is in Go's `syscall` package.
-- Create the ordinary enclave keys with
-  `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. With "when unlocked",
-  nothing works while the screen is locked.
-- When fingerprint keys arrive, use `.biometryCurrentSet`. `.userPresence`
-  also accepts the login password.
-- `encoding/json/v2` ships in Go 1.27.4 with no flag.
-- The Anthropic CLI is `brew install anthropics/tap/ant`. Plain `ant` is
-  Apache Ant.
-- `plaid-java` prints a warning on every call when its base URL isn't one of
-  Plaid's own. It still works.
+What this session learned:
+
+- `encoding/json/v2` refuses a duplicate key by default. An unknown key is
+  refused only with `json.RejectUnknownMembers(true)`, and field names
+  match exactly unless `json.MatchCaseInsensitiveNames(true)` is given.
+- `http.Server.Shutdown` waits five seconds for a connection that has sent
+  nothing yet. That is where a slow daemon stop comes from.
+- `/dev/null` is a character device, so "is standard input a terminal" has
+  to rule it out by name.
+- A signal that a Go program ignores stays ignored in a command it starts
+  afterwards. `grants run` starts its command first.
+- Go's HTTP server answers `OPTIONS *` by itself, and guesses a
+  `Content-Type` for a response that has none. The gateway turns both off.
+- A Unix socket's path is limited to about 100 bytes, and Go's test
+  directories can be longer. Tests that bind a socket make their own short
+  directory.
+- On this machine the system resolver returns IPv4 addresses in their
+  four-byte form, so the gateway's refusal of IPv4-mapped IPv6 addresses
+  doesn't catch ordinary ones.
+- `clojure.pprint` derefs anything that implements `IDeref`. The library
+  gives its references their own pprint method, or printing a config would
+  declare a task.
+- A blocking `SocketChannel` has no read timeout. The library closes the
+  channel from a timer thread to get one.
 
 Where finance-aggregator's first-stage changes land. Paths are under
 `backend/`, and the line numbers are as of 2026-11-11:
@@ -112,22 +199,28 @@ live instance, it reloads changed code on every request, and its database
 allows one writer, so anything that opens the real database has to run with
 the server stopped. Try changes in a JVM on a copy first.
 
-## Working rules from this session
+## Working rules
 
 - **No keychain experiments in the owner's login session.** One crashed
   `securityd`, locked the login keychain, and took a restart to clear.
   [checks.md](checks.md) has the account. Anything that touches the keychain
   or raises a system prompt is a script the owner runs, or runs in a virtual
   machine or a separate account. Never kill a process while a system prompt
-  it raised is showing.
-- **Give review agents reading tasks.** The agents that ran experiments left
-  two stray writes outside their scratch directories. The later reviewers
-  were limited to reading files, and that worked well.
+  it raised is showing. This session treated making enclave keys the same
+  way, and left that test to the owner.
+- **Never bind a fixed port in a test, and never install anything.** Every
+  test listens on `127.0.0.1:0` and keeps the daemon's files in a temporary
+  directory, through `GRANTS_DIR`. Nothing in the tests touches
+  `~/Library`.
+- **Give a subagent one package and a written contract.** The gateway and
+  the Clojure library were each built by a subagent against an interface
+  fixed first in code, and each was reviewed line by line before it was
+  committed. Tell it to write nowhere else and to run no version-control
+  command.
 - **Count concepts.** The owner wants this simple in Rich Hickey's sense and
-  easy to use. Each review round proposed more mechanism than the design
-  kept. Before adding a guard, look for a concept to remove, and don't add
-  one whose only job is to stop an attacker the threat model already
-  concedes.
+  easy to use. Before adding a guard, look for a concept to remove, and
+  don't add one whose only job is to stop an attacker the threat model
+  already concedes.
 - **This is a jj repository.** Commit with `commitp`, by path, and run prose
   through the humanizer skill, as the project instructions say.
 
@@ -139,5 +232,3 @@ the server stopped. Try changes in a JVM on a copy first.
   it back. On 2026-11-11 two `ask` rules for `jj tugp` were added to the live
   file, because the alias pushed without matching the rule for `jj git push`.
   The repository's copy doesn't have them until that sync is done.
-- The first milestone installs a launchd agent and a command in the owner's
-  home directory. Say what will be installed and where before doing it.
