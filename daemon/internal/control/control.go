@@ -178,10 +178,16 @@ type (
 		Build    string `json:"build"`
 	}
 	declareReply struct {
-		App  string            `json:"app"`
-		Task string            `json:"task"`
-		URL  string            `json:"url"`
-		Env  map[string]string `json:"env"`
+		App   string            `json:"app"`
+		Task  string            `json:"task"`
+		URL   string            `json:"url"`
+		Env   map[string]string `json:"env"`
+		Unset []unsetReply      `json:"unset,omitzero"`
+	}
+	unsetReply struct {
+		Name    string  `json:"name"`
+		Grant   string  `json:"grant"`
+		Problem problem `json:"problem"`
 	}
 	issuerReply struct {
 		Issuer string     `json:"issuer"`
@@ -323,7 +329,11 @@ func (s *Server) serve(conn net.Conn) {
 					break
 				}
 				task = running
-				ok = declareReply{running.App, running.Task, running.URL, running.Env}
+				reply := declareReply{App: running.App, Task: running.Task, URL: running.URL, Env: running.Env}
+				for _, u := range running.Unset {
+					reply.Unset = append(reply.Unset, unsetReply{u.Name, u.Grant, problem{u.Problem.Code, u.Problem.Message}})
+				}
+				ok = reply
 			}
 		case "issuer":
 			var req issuerRequest

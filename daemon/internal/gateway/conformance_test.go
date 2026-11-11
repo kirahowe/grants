@@ -197,11 +197,13 @@ func TestConformance(t *testing.T) {
 // fakeSource is a Source with a fixed set of tasks. Tests fill it in
 // before any request arrives and read its counters afterwards.
 type fakeSource struct {
-	tasks       map[string]*Task       // by token
-	problems    map[string]*Problem    // by grant name
-	credentials map[string]http.Header // by grant name
-	credProblem *Problem
-	credWait    func(ctx context.Context) // runs inside Credential, when set
+	tasks        map[string]*Task       // by token
+	problems     map[string]*Problem    // by grant name
+	credentials  map[string]http.Header // by grant name
+	credProblem  *Problem
+	credWait     func(ctx context.Context) // runs inside Credential, when set
+	values       map[string]string         // by grant name
+	valueProblem *Problem
 
 	mu       sync.Mutex
 	rejected []string
@@ -219,6 +221,13 @@ func (s *fakeSource) Credential(ctx context.Context, t *Task, g *policy.Grant) (
 		return nil, s.credProblem
 	}
 	return s.credentials[g.Name].Clone(), nil
+}
+
+func (s *fakeSource) Value(t *Task, g *policy.Grant) (string, *Problem) {
+	if s.valueProblem != nil {
+		return "", s.valueProblem
+	}
+	return s.values[g.Name], nil
 }
 
 func (s *fakeSource) Rejected(t *Task, g *policy.Grant) {

@@ -7,21 +7,36 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/kirahowe/grants/daemon/internal/gateway"
 	"github.com/kirahowe/grants/daemon/internal/policy"
 	"github.com/kirahowe/grants/daemon/internal/seal"
 )
 
-// maxSealedValue is the longest value a slot can hold, in bytes.
-const maxSealedValue = 8 << 10
+const (
+	// maxSealedValue is the longest value a slot of an :http grant can
+	// hold, in bytes. It goes in a request header.
+	maxSealedValue = 8 << 10
+
+	// maxSealedSecret is the longest value a :value grant can hold. It has
+	// room for a private key or a service account's file.
+	maxSealedSecret = 64 << 10
+)
 
 // opened is what the issuer holds in memory for one sealed grant of one
-// task: the header it attaches, and the ciphertexts it came from, so a
-// value that is sealed again is noticed. It goes when the task ends.
+// task: the values, the header an :http grant attaches, and the
+// ciphertexts they came from, so a value that is sealed again is noticed.
+// It goes when the task ends.
 type opened struct {
 	sealed []string
+	values map[string]string
 	header http.Header
+}
+
+// sealable reports whether a grant is served from sealed values.
+func sealable(g *policy.Grant) bool {
+	return g.Provider == policy.HTTP || g.Provider == policy.Value
 }
 
 // sealedRecords reads the record for each of a grant's slots and checks it
@@ -62,11 +77,14 @@ func (i *Issuer) sealedRecords(app string, g *policy.Grant) ([]*seal.Record, *ga
 	return records, nil
 }
 
-// sealedHeader returns the headers a sealed grant attaches: each template
-// of its :attach, with the opened values in place of the slots. The values
+// opened returns a task's sealed grant with its values open. The values
 // are opened once for a task and kept until the task ends or a value is
-// sealed again.
-func (i *Issuer) sealedHeader(gt *gateway.Task, g *policy.Grant) (http.Header, *gateway.Problem) {
+// sealed again. For an :http grant it also builds the headers: each
+// template of :attach, with the values in place of the slots.
+func (i *Issuer) opened(gt *gateway.Task, g *policy.Grant) (*opened, *gateway.Problem) {
+	if g.Bound == policy.Live {
+		return nil, i.problem(gt.App, g)
+	}
 	records, p := i.sealedRecords(gt.App, g)
 	if p != nil {
 		return nil, p
@@ -85,13 +103,13 @@ func (i *Issuer) sealedHeader(gt *gateway.Task, g *policy.Grant) (http.Header, *
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if o := t.opened[g.Name]; o != nil && slices.Equal(o.sealed, current) {
-		return o.header, nil
+		return o, nil
 	}
 	values, p := i.open(g, records)
 	if p != nil {
 		return nil, p
 	}
-	header := http.Header{}
+	o := &opened{sealed: current, values: values, header: http.Header{}}
 	for _, h := range g.Attach {
 		var value strings.Builder
 		for _, part := range h.Template {
@@ -101,10 +119,23 @@ func (i *Issuer) sealedHeader(gt *gateway.Task, g *policy.Grant) (http.Header, *
 				value.WriteString(part.Text)
 			}
 		}
-		header[h.Name] = []string{value.String()}
+		o.header[h.Name] = []string{value.String()}
 	}
-	t.opened[g.Name] = &opened{sealed: current, header: header}
-	return header, nil
+	t.opened[g.Name] = o
+	return o, nil
+}
+
+// Value returns the secret a :value grant hands to its task.
+func (i *Issuer) Value(gt *gateway.Task, g *policy.Grant) (string, *gateway.Problem) {
+	if g.Provider != policy.Value {
+		return "", &gateway.Problem{Code: gateway.Unsupported, Message: fmt.Sprintf(":%s isn't a :value grant, so it has no value a task can read", g.Name)}
+	}
+	o, p := i.opened(gt, g)
+	if p != nil {
+		return "", p
+	}
+	i.cfg.Log.Info("value read", "app", gt.App, "task", gt.Name, "grant", g.Name)
+	return o.values[policy.ValueSlot], nil
 }
 
 // open decrypts each record and returns the values by slot.
@@ -134,7 +165,7 @@ func (i *Issuer) Seal(dir, grant string, values map[string]string) *Error {
 	switch {
 	case g == nil:
 		return refuse(BadRequest, "%s has no grant :%s", dir, grant)
-	case g.Provider != policy.HTTP:
+	case !sealable(g):
 		return refuse(BadRequest, ":%s is an :%s grant, which has no key to seal", grant, g.Provider)
 	case g.Bound == policy.Live:
 		return refuse(Unsupported, ":%s is a live grant, and this is the %s build. Live keys need the signed build", grant, i.cfg.Build)
@@ -153,7 +184,11 @@ func (i *Issuer) Seal(dir, grant string, values map[string]string) *Error {
 		if !ok {
 			return refuse(BadRequest, "no value was given for the slot :%s of :%s", slot, grant)
 		}
-		if why := checkHeaderValue(value); why != "" {
+		check := checkHeaderValue
+		if g.Provider == policy.Value {
+			check = checkSecret
+		}
+		if why := check(value); why != "" {
 			return refuse(BadRequest, "the value for the slot :%s of :%s %s", slot, grant, why)
 		}
 		r, err := seal.Seal(i.cfg.Sealing.PublicKey(), seal.BindingOf(file.App, g, slot), []byte(value))
@@ -191,6 +226,23 @@ func checkHeaderValue(v string) string {
 		if v[n] < 0x20 || v[n] > 0x7E {
 			return "holds a character that can't go in a request header. Only printable ASCII is allowed"
 		}
+	}
+	return ""
+}
+
+// checkSecret says why a value can't be a :value grant's, or returns "".
+// Such a value can be anything a program reads as text, including several
+// lines.
+func checkSecret(v string) string {
+	switch {
+	case v == "":
+		return "is empty"
+	case len(v) > maxSealedSecret:
+		return fmt.Sprintf("is %d bytes, and a :value grant holds at most %d", len(v), maxSealedSecret)
+	case !utf8.ValidString(v):
+		return "isn't UTF-8 text"
+	case strings.ContainsRune(v, 0):
+		return "holds a NUL character, which an environment variable can't carry"
 	}
 	return ""
 }

@@ -194,6 +194,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if grant.Provider == policy.Value {
+		g.value(c, t)
+		return
+	}
+
 	if !allowed(grant, r.Method, t.segments) {
 		path := t.upstream
 		if path == "" {
@@ -326,8 +331,8 @@ func grantFor(t *Task, segment string) *policy.Grant {
 }
 
 // allowed applies :allow. An :anthropic grant has to match the built-in
-// list and, when it has its own, that list too. A :wrap grant forwards
-// nothing.
+// list and, when it has its own, that list too. A :wrap grant and a :value
+// grant forward nothing.
 func allowed(g *policy.Grant, method string, segments []string) bool {
 	if len(segments) == 0 {
 		return false
@@ -533,6 +538,44 @@ func (b *limitedBody) Read(p []byte) (int, error) {
 // when the handler returns.
 func (b *limitedBody) Close() error { return nil }
 
+// valuePath is what follows a :value grant's segment in the one request it
+// answers.
+const valuePath = "/value"
+
+// value answers a request for a :value grant, doc/protocol.md section
+// 3.13. Nothing is forwarded: the gateway hands the task the secret itself,
+// which is what this kind of grant is for.
+func (g *Gateway) value(c *call, t target) {
+	if c.r.Method != http.MethodGet || t.upstream != valuePath {
+		path := t.upstream
+		if path == "" {
+			path = "nothing after the grant's segment"
+		}
+		c.refuse(codeOperationNotAllowed, "grants gateway: task "+c.task.Name+" may not "+c.r.Method+" "+path+" on "+c.grant.Name+". A :value grant answers only GET "+valuePath)
+		return
+	}
+	value, p := g.Source.Value(c.task, c.grant)
+	if p != nil {
+		c.refuseProblem(p)
+		return
+	}
+	body, err := json.Marshal(struct {
+		Value string `json:"value"`
+	}{value})
+	if err != nil {
+		c.refuse(codeInternal, "grants gateway: couldn't encode the value of "+c.grant.Name)
+		return
+	}
+	h := c.w.Header()
+	h.Set("Content-Type", "application/json")
+	// The answer is a secret. Nothing between the gateway and the task
+	// should keep a copy.
+	h.Set("Cache-Control", "no-store")
+	c.w.WriteHeader(http.StatusOK)
+	c.w.Write(body)
+	c.log.LogAttrs(context.Background(), slog.LevelInfo, "gave value", c.attrs()...)
+}
+
 // grantInfo is one grant in the answer to GET /t/<token>, doc/protocol.md
 // section 3.3.
 type grantInfo struct {
@@ -569,6 +612,9 @@ func (g *Gateway) describe(c *call) {
 			switch gr.Provider {
 			case policy.Wrap:
 				info.Kind = "wrap"
+				info.Host = ""
+			case policy.Value:
+				info.Kind = "value"
 				info.Host = ""
 			case policy.Anthropic:
 				info.Headers[anthropic.PlaceholderHeader] = Placeholder

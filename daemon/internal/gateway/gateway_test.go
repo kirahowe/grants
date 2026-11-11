@@ -910,3 +910,96 @@ func TestUnderscoreNamesAreFiltered(t *testing.T) {
 		t.Errorf("response header %v", back)
 	}
 }
+
+// valueFile has a :value grant the task lists, one it doesn't, and an
+// :http grant whose rules would allow GET /value.
+const valueFile = `{:app "shop"
+ :grants {:database-url {:provider :value :bound :test}
+          :other-secret {:provider :value :bound :test}
+          :mail         {:provider :http :host "api.example.com" :bound :test
+                         :attach {"x-key" :key} :allow [[:get "/value"]]}}
+ :tasks {:dev {:grants [:database-url :mail]}}}`
+
+// The V cases are from doc/vectors.md, "Values a task reads".
+func TestValueGrant(t *testing.T) {
+	const secret = "postgres://app:p%40ss@db.example/app\n\"second line\" é"
+	src := &fakeSource{
+		tasks:       map[string]*Task{testToken: {App: "shop", Name: "dev", File: readFile(t, valueFile)}},
+		problems:    map[string]*Problem{},
+		values:      map[string]string{"database-url": secret, "other-secret": "never"},
+		credentials: map[string]http.Header{"mail": {"X-Key": {"k"}}},
+	}
+	u := newUpstream(t, nil)
+	logs := &logBuffer{}
+	port, _ := serve(t, &Gateway{Source: src, Transport: testTransport(u), Log: slog.New(slog.NewTextHandler(logs, nil))})
+	base := "/t/" + testToken + "/database-url"
+
+	// V1: the task is handed the value, and nothing is forwarded.
+	ex := request(t, port, "GET", base+"/value")
+	var got struct {
+		Value string `json:"value"`
+	}
+	if err := json.Unmarshal(ex.body, &got, json.RejectUnknownMembers(true)); err != nil {
+		t.Fatalf("V1: %d %s: %v", ex.resp.StatusCode, ex.body, err)
+	}
+	if ex.resp.StatusCode != 200 || got.Value != secret {
+		t.Errorf("V1: %d %q", ex.resp.StatusCode, got.Value)
+	}
+	if h := ex.resp.Header; h.Get("Content-Type") != "application/json" || h.Get("Cache-Control") != "no-store" || h.Get("Grants-Error") != "" {
+		t.Errorf("V1: headers %v", h)
+	}
+	if ex := request(t, port, "GET", base+"/value?x=1"); ex.resp.StatusCode != 200 {
+		t.Errorf("V1 with a query: %d", ex.resp.StatusCode)
+	}
+
+	// V2: nothing else is answered there.
+	for _, r := range [][2]string{{"POST", "/value"}, {"HEAD", "/value"}, {"GET", ""}, {"GET", "/other"}, {"GET", "/value/more"}, {"DELETE", "/value"}} {
+		ex := request(t, port, r[0], base+r[1])
+		wantRefusal(t, ex, 403, codeOperationNotAllowed)
+		if strings.Contains(string(ex.body), "postgres") {
+			t.Errorf("V2: %s %s was shown the value", r[0], r[1])
+		}
+	}
+
+	// V3: a grant that isn't ready says so, with what to run.
+	src.problems["database-url"] = &Problem{Code: NotSealed, Message: "no value sealed for :database-url on this machine. Run: grants seal :database-url"}
+	ex = request(t, port, "GET", base+"/value")
+	wantRefusal(t, ex, 409, NotSealed)
+	if !strings.Contains(string(ex.body), "grants seal :database-url") {
+		t.Errorf("V3: %s", ex.body)
+	}
+	delete(src.problems, "database-url")
+	// A value that stops opening between the check and the read.
+	src.valueProblem = &Problem{Code: NotSealed, Message: "the value sealed for :database-url doesn't open"}
+	wantRefusal(t, request(t, port, "GET", base+"/value"), 409, NotSealed)
+	src.valueProblem = nil
+
+	// V4: a task gets only the values it lists.
+	wantRefusal(t, request(t, port, "GET", "/t/"+testToken+"/other-secret/value"), 403, codeGrantNotInTask)
+
+	// V5: a web page can't read one.
+	wantRefusal(t, request(t, port, "GET", base+"/value", "Origin: https://evil.example"), 403, codeBrowserRequest)
+	wantRefusal(t, request(t, port, "GET", base+"/value", "Sec-Fetch-Site: cross-site"), 403, codeBrowserRequest)
+	wantRefusal(t, request(t, port, "GET", "/t/gt1nottherealone/database-url/value"), 401, codeTaskTokenInvalid)
+
+	// V6: the task's description names the grant and never holds the value.
+	ex = request(t, port, "GET", "/t/"+testToken)
+	if want := `{"name":"database-url","segment":"database-url","kind":"value","bound":"test","headers":{},"ready":true}`; !strings.Contains(string(ex.body), want) {
+		t.Errorf("V6: %s", ex.body)
+	}
+	if strings.Contains(string(ex.body), "postgres") {
+		t.Error("V6: the description holds the value")
+	}
+
+	// An :http grant whose rules name /value is forwarded like any other.
+	if ex := request(t, port, "GET", "/t/"+testToken+"/mail/value"); ex.resp.StatusCode != 200 || len(u.requests()) != 1 {
+		t.Errorf("an :http grant's /value: %d, and the provider saw %d requests", ex.resp.StatusCode, len(u.requests()))
+	}
+
+	if strings.Contains(logs.String(), "postgres") || strings.Contains(logs.String(), testToken) {
+		t.Errorf("the log holds the value or the token: %s", logs.String())
+	}
+	if !strings.Contains(logs.String(), `msg="gave value"`) || !strings.Contains(logs.String(), "grant=database-url") {
+		t.Errorf("giving a value wasn't logged: %s", logs.String())
+	}
+}

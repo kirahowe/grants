@@ -31,6 +31,10 @@ type Source interface {
 	// Rejected reports that the provider answered 401 to a request that
 	// carried the credential, so a kept one can be dropped.
 	Rejected(t *Task, g *policy.Grant)
+
+	// Value returns the secret of a ready :value grant, which is the one
+	// kind of grant whose task holds what was sealed.
+	Value(t *Task, g *policy.Grant) (string, *Problem)
 }
 
 // Task is a running task, as the gateway sees it.

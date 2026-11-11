@@ -17,6 +17,17 @@ type declared struct {
 	Task string            `json:"task"`
 	URL  string            `json:"url"`
 	Env  map[string]string `json:"env"`
+
+	// Unset lists the variables the task's :env asks for that Env leaves
+	// out, because the :value grant behind each one isn't ready.
+	Unset []struct {
+		Name    string `json:"name"`
+		Grant   string `json:"grant"`
+		Problem struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"problem"`
+	} `json:"unset"`
 }
 
 // runCommand is grants run: it declares a task, starts the command with the
@@ -38,6 +49,12 @@ func runCommand(args []string) error {
 		return err
 	}
 	defer func() { conn.Close() }()
+	// A grant that isn't ready doesn't stop its task, so the command still
+	// starts. It starts without these variables, and should be told why
+	// before its own complaint about a missing setting scrolls past.
+	for _, u := range reply.Unset {
+		fmt.Fprintf(os.Stderr, "grants: %s isn't set: %s\n", u.Name, u.Problem.Message)
+	}
 
 	cmd := exec.Command(command[0], command[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr

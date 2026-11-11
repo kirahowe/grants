@@ -168,12 +168,24 @@ type Running struct {
 	Task string
 	URL  string // the task's URL at the gateway
 
-	// Env is what the task's :env asks a launcher to set: each variable
-	// and the gateway's base URL for its grant. It holds no credential. A
-	// base URL works only at this gateway and only while the task runs.
+	// Env is what the task's :env asks a launcher to set. A variable for
+	// a grant the gateway serves holds the gateway's base URL for it, which
+	// is no credential: it works only at this gateway and only while the
+	// task runs. A variable for a :value grant holds the value itself.
 	Env map[string]string
 
+	// Unset lists the variables of :env that Env leaves out, because the
+	// :value grant behind each one isn't ready.
+	Unset []Unset
+
 	end func()
+}
+
+// Unset is a variable a launcher was asked to set and can't be given.
+type Unset struct {
+	Name    string
+	Grant   string
+	Problem *gateway.Problem
 }
 
 // End ends the task: the gateway refuses its token, and its requests in
@@ -229,20 +241,23 @@ func (i *Issuer) declare(dir, name, token string) (*Running, *Error) {
 	t.Done = t.done
 
 	i.mu.Lock()
-	defer i.mu.Unlock()
 	if i.byToken[t.hash] != nil {
+		i.mu.Unlock()
 		return nil, refuse(TokenInUse, "another connection holds a task with this token")
 	}
 	i.byToken[t.hash] = t
 	i.byTask[&t.Task] = t
+	i.mu.Unlock()
 
 	var once sync.Once
 	url := i.cfg.BaseURL + "/t/" + token
+	env, unset := i.launchEnv(t, listed, url)
 	return &Running{
-		App:  file.App,
-		Task: name,
-		URL:  url,
-		Env:  launchEnv(file, listed, url),
+		App:   file.App,
+		Task:  name,
+		URL:   url,
+		Env:   env,
+		Unset: unset,
 		end: func() {
 			once.Do(func() {
 				i.mu.Lock()
@@ -256,22 +271,35 @@ func (i *Issuer) declare(dir, name, token string) (*Running, *Error) {
 	}, nil
 }
 
-// launchEnv works out a task's :env. An SDK that is given a base URL and no
-// key may go looking for a real one on disk, so a task that points a
-// variable at an Anthropic grant also gets the SDK's key variable, set to a
-// placeholder, unless the file sets that variable itself.
-func launchEnv(file *policy.File, t *policy.Task, url string) map[string]string {
+// launchEnv works out a task's :env. A variable for a :value grant gets
+// the value, or is left out and reported when the grant isn't ready. Every
+// other variable gets the gateway's base URL for its grant.
+//
+// An SDK that is given a base URL and no key may go looking for a real one
+// on disk, so a task that points a variable at an Anthropic grant also gets
+// the SDK's key variable, set to a placeholder, unless the file sets that
+// variable itself.
+func (i *Issuer) launchEnv(t *task, listed *policy.Task, url string) (map[string]string, []Unset) {
 	env := map[string]string{}
+	var unset []Unset
 	anthropicGrant := false
-	for _, e := range t.Env {
-		g := file.Grant(e.Grant)
+	for _, e := range listed.Env {
+		g := t.File.Grant(e.Grant)
+		if g.Provider == policy.Value {
+			if value, p := i.Value(&t.Task, g); p != nil {
+				unset = append(unset, Unset{Name: e.Name, Grant: g.Name, Problem: p})
+			} else {
+				env[e.Name] = value
+			}
+			continue
+		}
 		env[e.Name] = url + "/" + g.Segment() + e.Suffix
 		anthropicGrant = anthropicGrant || g.Provider == policy.Anthropic
 	}
 	if _, set := env[anthropic.KeyVariable]; anthropicGrant && !set {
 		env[anthropic.KeyVariable] = gateway.Placeholder
 	}
-	return env
+	return env, unset
 }
 
 // validToken reports whether s has the form of a task token: gt1 and 52
@@ -316,7 +344,7 @@ func (i *Issuer) problem(app string, g *policy.Grant) *gateway.Problem {
 		return &gateway.Problem{Code: gateway.Unsupported, Message: fmt.Sprintf(":%s is a live grant, and this is the %s build. Live keys need the signed build", g.Name, i.cfg.Build)}
 	case g.Provider == policy.Wrap:
 		return &gateway.Problem{Code: gateway.Unsupported, Message: fmt.Sprintf(":%s is a wrap grant, and this is the %s build. Wrap grants need the signed build", g.Name, i.cfg.Build)}
-	case g.Provider == policy.HTTP:
+	case sealable(g):
 		_, p := i.sealedRecords(app, g)
 		return p
 	}

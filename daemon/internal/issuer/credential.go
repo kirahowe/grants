@@ -42,7 +42,11 @@ type exchange struct {
 // hand share one exchange.
 func (i *Issuer) Credential(ctx context.Context, gt *gateway.Task, g *policy.Grant) (http.Header, *gateway.Problem) {
 	if g.Provider == policy.HTTP && g.Bound != policy.Live {
-		return i.sealedHeader(gt, g)
+		o, p := i.opened(gt, g)
+		if p != nil {
+			return nil, p
+		}
+		return o.header, nil
 	}
 	if p := i.problem(gt.App, g); p != nil {
 		return nil, p
@@ -177,7 +181,7 @@ func (i *Issuer) Test(ctx context.Context, dir, grant string) (*gateway.Problem,
 	if p := i.problem(file.App, g); p != nil {
 		return p, nil
 	}
-	if g.Provider == policy.HTTP {
+	if sealable(g) {
 		records, p := i.sealedRecords(file.App, g)
 		if p == nil {
 			_, p = i.open(g, records)

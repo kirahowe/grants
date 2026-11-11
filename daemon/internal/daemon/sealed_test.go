@@ -23,8 +23,10 @@ import (
 const sealedFile = `{:app "shop"
  :grants {:mail {:provider :http :host "api.mail.example" :bound :capped
                  :attach {"authorization" ["Bearer " :key]}
-                 :allow [[:post "/emails"]]}}
- :tasks {:dev {:grants [:mail]}}
+                 :allow [[:post "/emails"]]}
+          :database-url {:provider :value :bound :test}}
+ :tasks {:dev   {:grants [:mail :database-url]}
+         :agent {:grants [:mail]}}
  :default-task :dev}`
 
 // api stands in for a provider that only has API keys. It answers every
@@ -117,6 +119,19 @@ func run(t *testing.T, dir string, transport http.RoundTripper) *running {
 	return &running{c, stop}
 }
 
+// second opens another connection to the control socket of the daemon over dir.
+func second(t *testing.T, dir string) *ctlClient {
+	t.Helper()
+	conn, err := net.Dial("unix", filepath.Join(dir, "control.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	c := &ctlClient{t, conn, bufio.NewReader(conn)}
+	c.call(`{"id":0,"op":"hello","protocol":1,"client":"test"}`)
+	return c
+}
+
 func post(t *testing.T, url string) (*http.Response, string) {
 	t.Helper()
 	req, _ := http.NewRequest("POST", url, strings.NewReader(`{"to":"a@example.com"}`))
@@ -197,6 +212,25 @@ func TestSealedGrantEndToEnd(t *testing.T) {
 		t.Errorf("a refused operation: %d, and the provider saw %d requests", resp.StatusCode, len(a.requests()))
 	}
 
+	// A :value grant is the other kind of sealed secret: the task is
+	// handed it, and nothing is forwarded.
+	if got := get(t, client, url+"/database-url/value"); got.status != 409 || !strings.Contains(got.body, "grants seal :database-url") {
+		t.Errorf("a value before sealing: %d %s", got.status, got.body)
+	}
+	d.call(`{"id":5,"op":"seal",` + dir + `,"grant":"database-url","values":{"value":"postgres://app:pw@db.example/app"}}`)
+	if got := get(t, client, url+"/database-url/value"); got.status != 200 || got.body != `{"value":"postgres://app:pw@db.example/app"}` {
+		t.Errorf("a value after sealing: %d %s", got.status, got.body)
+	}
+	if len(a.requests()) != 1 {
+		t.Errorf("reading a value reached the provider: it saw %d requests", len(a.requests()))
+	}
+	// A task that doesn't list the grant can't read it.
+	agent := second(t, short)
+	other, _ := agent.call(`{"id":1,"op":"declare",` + dir + `,"task":"agent","token":"gt1` + strings.Repeat("d", 52) + `"}`)["url"].(string)
+	if got := get(t, client, other+"/database-url/value"); got.status != 403 || !strings.Contains(got.body, "grant_not_in_task") {
+		t.Errorf("a value read by a task that doesn't list it: %d %s", got.status, got.body)
+	}
+
 	// The key outlives the daemon: a new one over the same directory
 	// opens it.
 	d.stop()
@@ -210,21 +244,24 @@ func TestSealedGrantEndToEnd(t *testing.T) {
 	if resp.StatusCode != 200 || len(seen) != 2 || seen[1].Header.Get("Authorization") != "Bearer re_live_1234" {
 		t.Errorf("a request after a restart: %d %s", resp.StatusCode, body)
 	}
+	if got := get(t, client, url+"/database-url/value"); got.status != 200 || !strings.Contains(got.body, "postgres://app:pw@db.example/app") {
+		t.Errorf("a value after a restart: %d %s", got.status, got.body)
+	}
 
 	// Nothing the daemon keeps holds the key in the clear.
 	filepath.WalkDir(filepath.Join(short, "issuer"), func(path string, entry os.DirEntry, err error) error {
 		if err != nil || !entry.Type().IsRegular() {
 			return err
 		}
-		if raw, _ := os.ReadFile(path); strings.Contains(string(raw), "re_live_1234") {
-			t.Errorf("%s holds the key in the clear", path)
+		if raw, _ := os.ReadFile(path); strings.Contains(string(raw), "re_live_1234") || strings.Contains(string(raw), "postgres") {
+			t.Errorf("%s holds a sealed value in the clear", path)
 		}
 		if info, _ := entry.Info(); info.Mode().Perm() != 0o600 {
 			t.Errorf("%s has mode %o", path, info.Mode().Perm())
 		}
 		return nil
 	})
-	for _, name := range []string{"keys/sealing", "sealed/shop/mail.key.json"} {
+	for _, name := range []string{"keys/sealing", "sealed/shop/mail.key.json", "sealed/shop/database-url.value.json"} {
 		if _, err := os.Stat(filepath.Join(short, "issuer", name)); err != nil {
 			t.Errorf("the daemon keeps no %s: %v", name, err)
 		}

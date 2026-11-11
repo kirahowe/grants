@@ -332,3 +332,125 @@ func TestSealRefusals(t *testing.T) {
 	}
 	wantCode(t, f.Seal(t.TempDir(), "mail", map[string]string{"key": "k"}), NoFile)
 }
+
+// valueFile has two :value grants beside a grant the gateway attaches.
+const valueFile = `{:app "shop"
+ :grants {:database-url {:provider :value :bound :test}
+          :signing-key  {:provider :value :bound :test}
+          :mail         {:provider :http :host "api.mail.example" :bound :capped
+                         :attach {"authorization" ["Bearer " :key]}
+                         :allow [[:post "/emails"]]}}
+ :tasks {:dev   {:grants [:database-url :signing-key :mail]
+                 :env {"DATABASE_URL" :database-url
+                       "SIGNING_KEY"  :signing-key
+                       "MAIL_URL"     :mail}}
+         :agent {:grants [:mail]}}
+ :default-task :dev}`
+
+func TestAValueGrantHandsItsTaskTheValue(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, valueFile)
+	const url = "postgres://app:pw@db.example/app"
+	const pem = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49\n-----END PRIVATE KEY-----\n"
+	f.seal(t, "database-url", map[string]string{"value": url})
+
+	// The launcher is given the values the task's :env names, and told
+	// about the one that isn't sealed yet.
+	r := f.declare(t, "dev", tokenA)
+	if r.Env["DATABASE_URL"] != url || r.Env["MAIL_URL"] != "http://127.0.0.1:7465/t/"+tokenA+"/mail" {
+		t.Errorf("env %v", r.Env)
+	}
+	if _, set := r.Env["SIGNING_KEY"]; set || len(r.Unset) != 1 || r.Unset[0].Name != "SIGNING_KEY" ||
+		r.Unset[0].Grant != "signing-key" || r.Unset[0].Problem.Code != gateway.NotSealed {
+		t.Errorf("a variable whose grant isn't sealed: env %v, unset %+v", r.Env, r.Unset)
+	}
+
+	gt := f.Task(tokenA)
+	if v, p := f.Value(gt, gt.File.Grant("database-url")); p != nil || v != url {
+		t.Errorf("value %q, %+v", v, p)
+	}
+	_, p := f.Value(gt, gt.File.Grant("signing-key"))
+	wantProblem(t, p, gateway.NotSealed)
+	if !strings.Contains(p.Message, "grants seal :signing-key") {
+		t.Errorf("message: %s", p.Message)
+	}
+	// Only a :value grant has a value a task can read.
+	f.seal(t, "mail", map[string]string{"key": "re_1234"})
+	if v, p := f.Value(gt, gt.File.Grant("mail")); p == nil || v != "" {
+		t.Errorf("reading an :http grant's key: %q, %+v", v, p)
+	}
+
+	// A value can hold several lines, which a header value can't.
+	f.seal(t, "signing-key", map[string]string{"value": pem})
+	if v, p := f.Value(gt, gt.File.Grant("signing-key")); p != nil || v != pem {
+		t.Errorf("a value of several lines: %q, %+v", v, p)
+	}
+	if problem, err := f.Test(context.Background(), f.dir, "signing-key"); err != nil || problem != nil {
+		t.Errorf("testing a value grant: %+v, %+v", problem, err)
+	}
+
+	// The first read opened it, and the launcher's read and the task's
+	// share that.
+	before := f.sealing.opens.Load()
+	f.Value(gt, gt.File.Grant("database-url"))
+	if f.sealing.opens.Load() != before {
+		t.Error("a second read opened the value again")
+	}
+
+	if log := f.log.String(); strings.Contains(log, "postgres") || strings.Contains(log, "MIGHAgEAMBMGByqGSM49") || !strings.Contains(log, `msg="value read"`) {
+		t.Errorf("the log: %s", log)
+	}
+}
+
+func TestAValueGrantsRefusals(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, valueFile)
+	for name, value := range map[string]string{
+		"an empty value":        "",
+		"a NUL":                 "a\x00b",
+		"text that isn't UTF-8": "a\xffb",
+		"more than 64 KiB":      strings.Repeat("k", maxSealedSecret+1),
+	} {
+		if err := f.Seal(f.dir, "database-url", map[string]string{"value": value}); err == nil || err.Code != BadRequest {
+			t.Errorf("%s: %+v", name, err)
+		}
+	}
+	wantCode(t, f.Seal(f.dir, "database-url", map[string]string{"key": "k"}), BadRequest)
+	// What an :http grant refuses, a value can hold.
+	f.seal(t, "database-url", map[string]string{"value": " spaces, \ttabs,\nlines and é "})
+	f.seal(t, "database-url", map[string]string{"value": strings.Repeat("k", maxSealedSecret)})
+}
+
+// A key that was sealed for the gateway to attach doesn't become one a
+// task can read because the file was edited to call it a value, and the
+// other way round. This is V7 in doc/vectors.md.
+func TestV7ChangingHowAValueIsUsedNeedsItSealedAgain(t *testing.T) {
+	f := newFixture(t)
+	attached := `{:app "shop"
+ :grants {:mail {:provider :http :host "api.mail.example" :bound :test
+                 :attach {"authorization" :value} :allow [[:post "/emails"]]}}
+ :tasks {:dev {:grants [:mail] :env {"MAIL" :mail}}}}`
+	readable := `{:app "shop"
+ :grants {:mail {:provider :value :bound :test}}
+ :tasks {:dev {:grants [:mail] :env {"MAIL" :mail}}}}`
+
+	f.write(t, attached)
+	f.seal(t, "mail", map[string]string{"value": "re_1234"})
+	f.write(t, readable)
+	r := f.declare(t, "dev", tokenA)
+	if len(r.Env) != 0 || len(r.Unset) != 1 || r.Unset[0].Problem.Code != gateway.BindingMismatch {
+		t.Fatalf("env %v, unset %+v", r.Env, r.Unset)
+	}
+	gt := f.Task(tokenA)
+	_, p := f.Value(gt, gt.File.Grant("mail"))
+	wantProblem(t, p, gateway.BindingMismatch)
+	if !strings.Contains(p.Message, "how it's used") {
+		t.Errorf("message: %s", p.Message)
+	}
+
+	f.seal(t, "mail", map[string]string{"value": "a-readable-secret"})
+	f.write(t, attached)
+	f.declare(t, "dev", tokenB)
+	_, p = f.header(t, tokenB, "mail")
+	wantProblem(t, p, gateway.BindingMismatch)
+}

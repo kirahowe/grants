@@ -504,3 +504,58 @@ func TestTrimValue(t *testing.T) {
 		}
 	}
 }
+
+const valueProjectFile = `{:app "sample"
+ :grants {:database-url {:provider :value :bound :test}
+          :signing-key  {:provider :value :bound :test}}
+ :tasks {:dev {:grants [:database-url :signing-key]
+               :env {"DATABASE_URL" :database-url
+                     "SIGNING_KEY"  :signing-key}}}
+ :default-task :dev}`
+
+// A :value grant is a secret the command reads from its environment, which
+// is what replaces a line of a .env file.
+func TestValueGrant(t *testing.T) {
+	m := newMachineWith(t, valueProjectFile)
+	show := []string{"run", "--", "sh", "-c", `printf 'url=[%s] key=[%s]' "${DATABASE_URL-unset}" "${SIGNING_KEY-unset}"`}
+
+	// With nothing sealed the command still starts, and is told why its
+	// variables are missing.
+	out, code := m.grants("", show...)
+	for _, want := range []string{"grants: DATABASE_URL isn't set", "grants seal :database-url", "grants: SIGNING_KEY isn't set", "url=[unset] key=[unset]"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Errorf("run with nothing sealed: status %d, no %q:\n%s", code, want, out)
+		}
+	}
+
+	// A value is kept as it was given, apart from the line break that ends
+	// the input. It can hold spaces and several lines.
+	const url = "postgres://app:p ss@db.example/app"
+	const pem = "-----BEGIN KEY-----\nMIGHAgEAMBMGByqGSM49\n-----END KEY-----"
+	var outputs []string
+	out, code = m.grantsStdin("", url+"\n", "seal", ":database-url")
+	outputs = append(outputs, out)
+	for _, want := range []string{"Sealing :database-url for sample", "bound  :test", "Sealed.", "ok    :database-url"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Errorf("seal :database-url: status %d, no %q:\n%s", code, want, out)
+		}
+	}
+	if strings.Contains(out, "host") {
+		t.Errorf("sealing a value named a host:\n%s", out)
+	}
+	out, code = m.grantsStdin("", pem+"\n", "seal", "signing-key")
+	outputs = append(outputs, out)
+	if code != 0 {
+		t.Errorf("seal signing-key: status %d\n%s", code, out)
+	}
+
+	out, code = m.grants("", show...)
+	if want := "url=[" + url + "] key=[" + pem + "]"; code != 0 || out != want {
+		t.Errorf("run after sealing: status %d\n got %q\nwant %q", code, out, want)
+	}
+	if out, code := m.grants("", "doctor"); code != 0 || !strings.Contains(out, "ok    :database-url") || !strings.Contains(out, "ok    :signing-key") {
+		t.Errorf("doctor after sealing: status %d\n%s", code, out)
+	}
+	m.noTrace("p ss@db.example", outputs...)
+	m.noTrace("MIGHAgEAMBMGByqGSM49", outputs...)
+}

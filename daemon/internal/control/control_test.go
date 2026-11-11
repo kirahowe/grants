@@ -444,6 +444,67 @@ func TestSeal(t *testing.T) {
 	}
 }
 
+// A launcher is given what the task's :env names: a base URL for a grant
+// the gateway serves, the value itself for a :value grant, and a list of
+// the variables it couldn't be given.
+func TestDeclareGivesALauncherItsValues(t *testing.T) {
+	d := start(t)
+	withValues := `{:app "shop"
+ :grants {:database-url {:provider :value :bound :test}
+          :signing-key  {:provider :value :bound :test}
+          :mail {:provider :http :host "api.mail.example" :bound :test
+                 :attach {"authorization" :key} :allow [[:post "/emails"]]}}
+ :tasks {:dev {:grants [:database-url :signing-key :mail]
+               :env {"DATABASE_URL" :database-url
+                     "SIGNING_KEY"  :signing-key
+                     "MAIL_URL"     :mail}}}
+ :default-task :dev}`
+	if err := os.WriteFile(filepath.Join(d.project, "grants.edn"), []byte(withValues), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := d.hello(t)
+	dir := `"dir":"` + d.project + `"`
+
+	grants, _ := c.send(`{"id":1,"op":"status",` + dir + `}`).OK["grants"].([]any)
+	url := grants[0].(map[string]any)
+	slots, _ := url["slots"].([]any)
+	if url["provider"] != "value" || url["bound"] != "test" || url["host"] != nil || len(slots) != 1 ||
+		slots[0].(map[string]any)["name"] != "value" || len(slots[0].(map[string]any)["headers"].([]any)) != 0 {
+		t.Errorf("status describes a value grant as %+v", url)
+	}
+
+	value := `postgres://app:pw@db.example/app\nsecond line` // as JSON writes a line break
+	if got := c.send(`{"id":2,"op":"seal",` + dir + `,"grant":"database-url","values":{"value":"` + value + `"}}`); got.Error != nil {
+		t.Fatalf("seal: %+v", got.Error)
+	}
+	got := c.send(d.declare(tokenA, ""))
+	if got.Error != nil {
+		t.Fatalf("declare: %+v", got.Error)
+	}
+	env, _ := got.OK["env"].(map[string]any)
+	if env["DATABASE_URL"] != "postgres://app:pw@db.example/app\nsecond line" || env["MAIL_URL"] != "http://127.0.0.1:7465/t/"+tokenA+"/mail" || len(env) != 2 {
+		t.Errorf("env: %+v", env)
+	}
+	unset, _ := got.OK["unset"].([]any)
+	if len(unset) != 1 {
+		t.Fatalf("unset: %+v", got.OK["unset"])
+	}
+	u := unset[0].(map[string]any)
+	if u["name"] != "SIGNING_KEY" || u["grant"] != "signing-key" || u["problem"].(map[string]any)["code"] != "not_sealed" {
+		t.Errorf("unset: %+v", u)
+	}
+
+	// A task with nothing unset says nothing about it.
+	c2 := d.hello(t)
+	c2.send(`{"id":1,"op":"seal",` + dir + `,"grant":"signing-key","values":{"value":"k"}}`)
+	if got := c2.send(d.declare(tokenB, "dev")); got.OK["unset"] != nil {
+		t.Errorf("unset with everything sealed: %+v", got.OK["unset"])
+	}
+	if log := string(mustRead(t, filepath.Join(d.store.Dir(), "log.jsonl"))); strings.Contains(log, "postgres") {
+		t.Error("the log holds a value")
+	}
+}
+
 func TestAnotherUsersConnectionIsClosed(t *testing.T) {
 	d := start(t)
 	short, _ := os.MkdirTemp("", "gc")
