@@ -4,8 +4,9 @@
   `#grant :llm/claude` in a config reads as a reference and does nothing
   else. The first deref of any reference makes this process a task of the
   local issuer. Each deref returns the grant's value, a map with the
-  `:base-url` to send requests to and the `:headers` to merge into them.
-  `#grant/fake` stands in for a grant in tests.
+  `:base-url` to send requests to and the `:headers` to merge into them. A
+  `:value` grant returns the secret itself under `:value`, which the process
+  then holds. `#grant/fake` stands in for a grant in tests.
 
   doc/protocol.md in the grants repository is the wire contract."
   (:require [clojure.data.json :as json]
@@ -162,9 +163,10 @@
              (.connectTimeout (Duration/ofSeconds 2))
              (.build))))
 
-(defn- describe
-  "GET of the task's URL. Returns the task's name and its grants by name.
-  Messages leave out the URL, because the token in it is the task's key."
+(defn- gateway-get
+  "GET of a URL at the gateway. Returns the status, the parsed JSON body and
+  a phrase that names the gateway. Messages leave out the URL, because the
+  token in it is the task's key."
   [url]
   (let [uri (URI. url)
         gateway (str "the gateway at " (.getHost uri) ":" (.getPort uri))
@@ -178,11 +180,35 @@
         body (try (json/read-str (.body response))
                   (catch Exception e
                     (throw (problem "no_daemon" (str "what answered at " gateway " isn't the grants gateway. Run: grants doctor") e))))]
-    (if (= 200 (.statusCode response))
+    {:status (.statusCode response) :body body :gateway gateway}))
+
+(defn- describe
+  "GET of the task's URL. Returns the task's name and its grants by name."
+  [url]
+  (let [{:keys [status body gateway]} (gateway-get url)]
+    (if (= 200 status)
       {:task (get body "task")
        :grants (into {} (map (juxt #(get % "name") identity)) (get body "grants"))}
       (let [{:strs [code message]} (get body "error")]
         (throw (problem code (str gateway " refused the task's URL: " message)))))))
+
+(defn- fetch-value
+  "GET of a :value grant's secret. It is asked for at every deref and handed
+  back without being kept anywhere."
+  [url segment]
+  (let [{:keys [status body gateway]} (gateway-get (str url "/" segment "/value"))]
+    (cond
+      (and (= 200 status) (string? (get body "value")))
+      (get body "value")
+
+      (= 200 status)
+      (throw (problem "no_daemon" (str "what answered at " gateway " isn't the grants gateway. Run: grants doctor")))
+
+      :else
+      (let [{:strs [code message]} (get body "error")]
+        (throw (if code
+                 (problem code message)
+                 (problem "no_daemon" (str "what answered at " gateway " isn't the grants gateway. Run: grants doctor"))))))))
 
 ;;; The process's task. Its state lives in a var in a namespace that is made
 ;;; here at run time and has no file. A reload of grants.core, or
@@ -280,12 +306,16 @@
 
 (defn- value [url {:strs [segment kind host bound headers ready] :as g}]
   (cond
-    (not= "http" kind)
+    (not (#{"http" "value"} kind))
     (throw (problem "unsupported" (str "it's a " kind " grant, and this library has no " kind " yet")))
 
     (not ready)
     (let [{:strs [code message]} (get g "problem")]
       (throw (problem code message)))
+
+    (= "value" kind)
+    (cond-> {:value (fetch-value url segment)}
+      bound (assoc :bound (keyword bound)))
 
     :else
     (cond-> {:base-url (str url "/" segment) :headers headers}
@@ -348,9 +378,13 @@
   no I/O. Deref it for each request and don't keep the value.
 
   A deref returns `{:base-url .. :headers .. :host ..}`, plus `:bound` when
-  the grant has one. The first deref of any reference makes this process a
-  task. A deref that can't produce a value throws ex-info whose data has
-  `:grants/code` and `:grants/grant`."
+  the grant has one. For a `:value` grant it returns `{:value \"..\"}` with
+  `:bound` in the same way, and asks the gateway for the secret on every
+  deref, so a value sealed again shows at the next one.
+
+  The first deref of any reference makes this process a task. A deref that
+  can't produce a value throws ex-info whose data has `:grants/code` and
+  `:grants/grant`."
   [name]
   (when-not (keyword? name)
     (throw (ex-info (str "#grant takes a grant's name as a keyword, such as :llm/claude, not "
@@ -360,8 +394,8 @@
 
 (defn fake
   "A reference whose deref is `value`, for `#grant/fake {:base-url ..
-  :headers ..}` in a test config. It never opens a socket or a network
-  connection."
+  :headers ..}` or `#grant/fake {:value \"..\"}` in a test config. It never
+  opens a socket or a network connection."
   [value]
   (when-not (map? value)
     (throw (ex-info (str "#grant/fake takes a map, such as {:base-url \"http://localhost:9999\" :headers {}}, not "

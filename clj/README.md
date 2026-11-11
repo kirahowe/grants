@@ -77,6 +77,48 @@ has to ask for HTTP/1.1 too: by default that client offers an upgrade to
 HTTP/2 on a plain `http` URL, and the gateway refuses a request that
 carries `Upgrade`.
 
+## A secret the application reads
+
+Some secrets can't stay behind the gateway, because the application has to
+hold them: a database URL, a webhook signing secret, a private key. In
+`grants.edn` that is a grant with the provider `:value`:
+
+```clojure
+;; grants.edn
+{:grants {:database-url {:provider :value :bound :test}}
+ :tasks  {:dev {:grants [:database-url]}}}
+```
+
+The owner puts the value on the machine with `grants seal :database-url`.
+The config refers to it like any other grant:
+
+```clojure
+;; config.edn
+{:db {:url #grant :database-url}}
+
+@(get-in config [:db :url])
+;; => {:value "postgres://app:...@localhost/app_test" :bound :test}
+```
+
+The map has the secret under `:value`, and `:bound` when the grant has one.
+It has no `:base-url`, `:headers` or `:host`. The value is a string of any
+UTF-8 text and may span several lines.
+
+The library asks the gateway for the value at every deref and keeps none of
+it, so a value the owner seals again shows at the next deref. Deref for
+each use and don't keep the value either, or the process will go on using
+the old one. An exception's message never holds the value or the task's
+URL.
+
+This kind of grant gives up the protection an HTTP grant has. The process
+holds the secret, where for an HTTP grant it never does, so anything that
+can read the process's memory, logs or error reports can read the secret.
+A grant that goes through the gateway is the better choice whenever the
+secret is a key that travels in a request header.
+
+A test config puts a fixed value in its place with
+`#grant/fake {:value "postgres://localhost/app_test"}`.
+
 ## Tests
 
 A test config puts a fixed value where the grant would be:

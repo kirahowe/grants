@@ -119,8 +119,10 @@
                              :host     \"sandbox.plaid.com\"
                              :bound    :test
                              :attach   {\"PLAID-SECRET\" :secret}
-                             :allow    [[:post \"/link/token/create\"]]}}
-    :tasks {:dev  {:grants [:llm/claude :llm/other :plaid/sandbox]}
+                             :allow    [[:post \"/link/token/create\"]]}
+             :database-url  {:provider :value
+                             :bound    :test}}
+    :tasks {:dev  {:grants [:llm/claude :llm/other :plaid/sandbox :database-url]}
             :solo {:grants [:llm/other]}}
     :default-task :dev}")
 
@@ -257,6 +259,98 @@
       (is (= "not_sealed" (:grants/code (ex-data e))))
       (is (re-find #"grants seal :plaid/sandbox" (ex-message e))
           "the message says what to run"))))
+
+(defn- own-app!
+  "Gives the project an application name of its own. The daemon keeps sealed
+  values by application, so tests that share it would otherwise see each
+  other's values."
+  [dir app]
+  (spit (File. dir "grants.edn") (str/replace file "\"demo\"" (str "\"" app "\""))))
+
+(defn- seal!
+  "Puts a value on the machine for :database-url, as `grants seal` does."
+  [dir secret]
+  (control (:dir @daemon) "seal"
+           {:dir (str dir) :grant "database-url" :values {"value" secret}}))
+
+(deftest value-grant-before-sealing
+  (in-project [dir (:dir @daemon)]
+    (own-app! dir "value-grant-before-sealing")
+    (let [e (failure #(deref (grants/grant :database-url)))]
+      (is (= {:grants/code "not_sealed" :grants/grant :database-url} (ex-data e)))
+      (is (str/starts-with? (ex-message e) "Can't use grant :database-url: "))
+      (is (str/includes? (ex-message e) "grants seal :database-url")))))
+
+(deftest value-grant-sealed-while-the-process-runs
+  (in-project [dir (:dir @daemon)]
+    (own-app! dir "value-grant-sealed-while-the-process-runs")
+    (is (= "not_sealed" (:grants/code (ex-data (failure #(deref (grants/grant :database-url)))))))
+    (seal! dir "postgres://app:pw@localhost/app_test")
+    (is (= {:value "postgres://app:pw@localhost/app_test" :bound :test}
+           @(grants/grant :database-url))
+        "the next deref works with no restart")
+    (is (= 1 (count (tasks-in (:dir @daemon) dir))))))
+
+(deftest value-grant-comes-back-exactly
+  (in-project [dir (:dir @daemon)]
+    (own-app! dir "value-grant-comes-back-exactly")
+    (let [secret "-----BEGIN KEY-----\nab\"cd\\ef'\n  naïve ✓ 日本語 🔑\r\n\ttrailing  \n"]
+      (seal! dir secret)
+      (is (= secret (:value @(grants/grant :database-url)))))))
+
+(deftest value-grant-sealed-again
+  (in-project [dir (:dir @daemon)]
+    (own-app! dir "value-grant-sealed-again")
+    (seal! dir "first")
+    (is (= "first" (:value @(grants/grant :database-url))))
+    (seal! dir "second")
+    (is (= {:value "second" :bound :test} @(grants/grant :database-url))
+        "nothing was kept from the deref before")))
+
+(deftest value-grant-not-in-task
+  (in-project [dir (:dir @daemon)]
+    (own-app! dir "value-grant-not-in-task")
+    (seal! dir "hidden")
+    (with-props {"grants.task" "solo"}
+      (let [e (failure #(deref (grants/grant :database-url)))]
+        (is (= {:grants/code "grant_not_in_task" :grants/grant :database-url} (ex-data e)))
+        (is (str/includes? (ex-message e) ":solo"))))))
+
+(deftest value-grant-failures-hold-no-secrets
+  (in-project [dir (:dir @daemon)]
+    (own-app! dir "value-grant-failures-hold-no-secrets")
+    (let [secret "s3cret-value-1234"
+          before (failure #(deref (grants/grant :database-url)))
+          token (re-find #"gt1[a-z2-7]{52}" (task-url))]
+      (seal! dir secret)
+      (is (= secret (:value @(grants/grant :database-url))))
+      ;; A wrong token is refused, and nothing listens at port 1.
+      (let [refused (failure #(#'grants/fetch-value (str (task-url) "x") "database-url"))
+            missing (failure #(#'grants/fetch-value "http://127.0.0.1:1/t/x" "database-url"))]
+        (is (= "task_token_invalid" (:grants/code (ex-data refused))))
+        (is (= "no_daemon" (:grants/code (ex-data missing))))
+        (doseq [e [before refused missing]]
+          (is (not (str/includes? (ex-message e) token)))
+          (is (not (str/includes? (ex-message e) secret)))))
+      (with-props {"grants.task" "solo"}
+        (grants/reset-for-tests!)
+        (let [e (failure #(deref (grants/grant :database-url)))
+              solo-token (re-find #"gt1[a-z2-7]{52}" (task-url))]
+          (is (= "grant_not_in_task" (:grants/code (ex-data e))))
+          (is (not (str/includes? (ex-message e) solo-token)))
+          (is (not (str/includes? (ex-message e) secret))))))))
+
+(deftest value-grant-prints-without-deref
+  (let [r (grants/grant :database-url)]
+    (is (= "#grant :database-url" (pr-str r)))
+    (is (= "{:db #grant :database-url}\n" (with-out-str (pprint/pprint {:db r}))))
+    (is (nil? (state)) "nothing became a task")))
+
+(deftest fake-value-grant
+  (let [r (grants/fake {:value "x"})]
+    (is (= {:value "x"} @r))
+    (is (= "#grant/fake {:value \"x\"}" (pr-str r)))
+    (is (nil? (state)))))
 
 (deftest grant-not-in-task
   (in-project [_ (:dir @daemon)]
