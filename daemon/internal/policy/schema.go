@@ -99,11 +99,11 @@ func checkGrant(name, v edn.Value) (*Grant, error) {
 	case provider.Text == HTTP:
 		keys = []string{"provider", "host", "bound", "attach", "allow"}
 		required = []string{"host", "bound", "attach", "allow"}
-	case provider.Text == Wrap:
+	case provider.Text == Value, provider.Text == Wrap:
 		keys = []string{"provider", "bound"}
 		required = []string{"bound"}
 	default:
-		return nil, edn.Errorf(edn.WrongType, provider.Line, ":provider %s isn't one of :anthropic, :http, and :wrap", provider)
+		return nil, edn.Errorf(edn.WrongType, provider.Line, ":provider %s isn't one of :anthropic, :http, :value, and :wrap", provider)
 	}
 	g.Provider = provider.Text
 
@@ -345,7 +345,7 @@ func checkTask(f *File, name, v edn.Value) (*Task, error) {
 		}
 		t.Env = []Env{}
 		for _, e := range env.Entries {
-			entry, err := checkEnv(t, where, e)
+			entry, err := checkEnv(f, t, where, e)
 			if err != nil {
 				return nil, err
 			}
@@ -369,7 +369,7 @@ func checkTask(f *File, name, v edn.Value) (*Task, error) {
 	return t, nil
 }
 
-func checkEnv(t *Task, where string, e edn.Entry) (Env, error) {
+func checkEnv(f *File, t *Task, where string, e edn.Entry) (Env, error) {
 	if e.Key.Kind != edn.String || !validVariable(e.Key.Text) {
 		return Env{}, edn.Errorf(BadVariable, e.Key.Line, "%s isn't a variable name :env can set. A name is letters, digits, and underscores, doesn't start with a digit, and doesn't start with GRANTS_", e.Key)
 	}
@@ -392,6 +392,9 @@ func checkEnv(t *Task, where string, e edn.Entry) (Env, error) {
 	}
 	if !t.Lists(grant.Text) {
 		return Env{}, edn.Errorf(UnknownGrant, grant.Line, ":env gives %s the grant %s, and %s doesn't list that grant", e.Key, grant, where)
+	}
+	if env.Paired && f.Grant(grant.Text).Provider == Value {
+		return Env{}, edn.Errorf(BadSuffix, e.Val.Items[1].Line, ":env gives %s the grant %s with a path suffix. A suffix goes on a base URL, and the variable for a :value grant holds the value itself", e.Key, grant)
 	}
 	env.Grant = grant.Text
 	return env, nil

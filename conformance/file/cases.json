@@ -62,7 +62,12 @@
     {"id": "R33", "file": "r33-escape-in-comment.edn", "reason": "bad_encoding", "line": 2},
     {"id": "R34", "file": "r34-unknown-provider.edn", "reason": "wrong_type", "line": 2},
     {"id": "R34", "file": "r34-unknown-bound.edn", "reason": "wrong_type", "line": 3},
-    {"id": "R35", "file": "r35-template-line-break.edn", "reason": "bad_template", "line": 5}
+    {"id": "R35", "file": "r35-template-line-break.edn", "reason": "bad_template", "line": 5},
+    {"id": "R36", "file": "r36-value-grant.edn", "hash": "g1:i64rY_Zu7OwPCgi91eh6DVg_zbCuVCCGN8hl45HyqmM",
+     "segments": {"database-url": "database-url", "webhook/signing-secret": "webhook.signing-secret"}},
+    {"id": "R37", "file": "r37-value-without-bound.edn", "reason": "missing_key", "line": 3},
+    {"id": "R37", "file": "r37-value-with-host.edn", "reason": "unknown_key", "line": 5},
+    {"id": "R38", "file": "r38-value-env-suffix.edn", "reason": "bad_suffix", "line": 5}
   ],
   "hash": [
     {"id": "C1", "files": ["c-base.edn", "c01-keys-reordered.edn"], "same": true},

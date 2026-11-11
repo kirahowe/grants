@@ -1,0 +1,6 @@
+{:app "shop"
+ :grants {:database-url
+          {:provider :value
+           :bound    :test
+           :host     "db.example.com"}}
+ :tasks {}}

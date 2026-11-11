@@ -1,0 +1,4 @@
+{:app "shop"
+ :grants {:database-url
+          {:provider :value}}
+ :tasks {}}

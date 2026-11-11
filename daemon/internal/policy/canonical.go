@@ -94,9 +94,13 @@ func canonicalTemplate(h Header) any {
 	return parts
 }
 
-// Slots returns the names of the grant's slots, in the order they first
-// appear in :attach. Each one is a secret the grant needs sealed.
+// Slots returns the names of the grant's slots: each one is a secret the
+// grant needs sealed. An :http grant's are in the order they first appear
+// in :attach. A :value grant has one.
 func (g *Grant) Slots() []string {
+	if g.Provider == Value {
+		return []string{ValueSlot}
+	}
 	var slots []string
 	for _, h := range g.Attach {
 		for _, p := range h.Template {

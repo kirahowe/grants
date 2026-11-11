@@ -32,8 +32,12 @@ const (
 const (
 	Anthropic = "anthropic"
 	HTTP      = "http"
+	Value     = "value"
 	Wrap      = "wrap"
 )
+
+// ValueSlot is the name of a :value grant's one slot.
+const ValueSlot = "value"
 
 // Bounds.
 const (
@@ -78,7 +82,7 @@ type Grant struct {
 	Provider string
 
 	Host   string   // :http
-	Bound  string   // :http and :wrap
+	Bound  string   // :http, :value, and :wrap
 	Attach []Header // :http, in the order written
 
 	// Allow holds the file's own rules. For an :anthropic grant they are

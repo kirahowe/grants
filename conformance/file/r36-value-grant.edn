@@ -1,0 +1,28 @@
+;; A :value grant is a secret its task reads: a database URL, a signing
+;; secret, a key an SDK signs with. It has a bound and nothing else. A task
+;; lists it like any other grant, and :env can give it a variable.
+{:app "shop"
+
+ :grants
+ {:database-url
+  {:provider :value
+   :bound    :test}
+
+  :webhook/signing-secret
+  {:provider :value
+   :bound    :read-only}
+
+  :mail
+  {:provider :http
+   :host     "api.mail.example"
+   :bound    :capped
+   :attach   {"authorization" ["Bearer " :key]}
+   :allow    [[:post "/emails"]]}}
+
+ :tasks
+ {:dev {:grants [:mail :webhook/signing-secret :database-url]
+        :env    {"DATABASE_URL"   :database-url
+                 "WEBHOOK_SECRET" :webhook/signing-secret
+                 "MAIL_BASE_URL"  :mail}}}
+
+ :default-task :dev}
