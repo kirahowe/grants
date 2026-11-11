@@ -1,0 +1,36 @@
+;; The file behind the standard setup in cases.json. Task :agent lists :g,
+;; the grant most cases use, and :bearer, which attaches authorization
+;; instead of x-api-key. :plaid/sandbox is in the file and not in :agent, so
+;; its headers are removed from every request and its segment is refused.
+{:app "conformance"
+
+ :grants
+ {:g
+  {:provider :http
+   :host     "api.example.com"
+   :bound    :test
+   :attach   {"x-api-key" :key}
+   :allow    [[:post "/v1/messages"]
+              [:get  "/v1/models/*"]
+              [:head "/v1/ping"]]}
+
+  :bearer
+  {:provider :http
+   :host     "api.example.com"
+   :bound    :test
+   :attach   {"authorization" ["Bearer " :key]}
+   :allow    [[:post "/v1/messages"]
+              [:get  "/v1/models/*"]
+              [:head "/v1/ping"]]}
+
+  :plaid/sandbox
+  {:provider :http
+   :host     "sandbox.plaid.com"
+   :bound    :test
+   :attach   {"PLAID-CLIENT-ID" :client-id
+              "PLAID-SECRET"    :secret}
+   :allow    [[:post "/transactions/sync"]]}}
+
+ :tasks
+ {:agent {:grants [:g :bearer]}
+  :dev   {:grants [:plaid/sandbox]}}}

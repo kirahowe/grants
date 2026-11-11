@@ -52,6 +52,11 @@ type Problem struct {
 	Message string
 }
 
+// Placeholder is the value a client sends where a credential would go. An
+// SDK that insists on a key gets this one, and the gateway removes it and
+// attaches the real credential.
+const Placeholder = "grants-placeholder"
+
 // Codes a Source may report.
 const (
 	NotSealed             = "not_sealed"

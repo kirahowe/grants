@@ -1,12 +1,16 @@
 # Test vectors
 
-Status: draft, 2026-11-11. Nothing described here has been built yet.
+Status: draft, 2026-11-11. The cases for reading the file and for requests
+to the gateway are fixtures under [conformance](../conformance/), and the
+daemon's tests run them. The task cases T1 to T9 and the provider cases S5
+to S10 are tests in the daemon, named by their numbers. The cases that need
+a sealed key, an approval, or a session port wait for the code they test.
 
 These cases pin down the places in [protocol.md](protocol.md) where a small
 difference in reading would be a hole: reading `grants.edn`, and deciding
-what a request to the gateway asks for. They are meant to become a fixture
-directory, `conformance/`, that the daemon's tests run. A second reader of
-the file, when production needs one, runs the same fixtures.
+what a request to the gateway asks for. They are a fixture directory,
+`conformance/`, that the daemon's tests run. A second reader of the file,
+when production needs one, runs the same fixtures.
 
 The tables give each case in brief. A fixture is a whole file or a whole
 request, with the canonical JSON and hash for a file that is accepted.
@@ -123,7 +127,7 @@ segment `g` is a ready grant with host `api.example.com`, the request's
 | G12 | `OPTIONS P/v1/messages` | 405 | Never forwarded | |
 | G13 | `CONNECT api.example.com:443` on the main port | 405 | No tunnels there | The handler receives it |
 | G14 | `TRACE P/v1/messages` | 405 | | |
-| G15 | `PRI * HTTP/2.0` | 405 | No cleartext HTTP/2 | The handler receives method `PRI` |
+| G15 | `PRI * HTTP/2.0` | 405. With no `Host`, as a real client sends it, 403 `bad_host` | No cleartext HTTP/2. The caller is checked before the method | The handler receives method `PRI` |
 | G16 | `GET http://evil.example/t/TOK/g/v1/models/x` | 400 | A full URL as the target | `Host` becomes `evil.example` |
 | G17 | `POST P/v1/../v1/messages` | 400 | Dot segment | Passed on unchanged |
 | G18 | `POST P/v1/%2e%2E/v1/messages` | 400 | Encoded dot segment | Decoded in one field, raw in another |
@@ -135,7 +139,7 @@ segment `g` is a ready grant with host `api.example.com`, the request's
 | G24 | `GET P/v1/models/%252e%252e` | 400 | Decodes to text containing `%` | Decoded once |
 | G25 | `GET P/v1/models/%ff%fe` | 400 | Not UTF-8 | Accepted |
 | G26 | `GET P/v1/models/` then raw bytes `c3 a9` | 400 | Raw byte above ASCII | Accepted |
-| G27 | `GET P/v1/models/%zz` | 400 | Bad encoding | 400 |
+| G27 | `GET P/v1/models/%zz` | The parser's 400 | Bad encoding. Go's server refuses it before the gateway sees it | 400 |
 | G28 | `GET P/v1/models/a%00b` | 400 | Encoded NUL | Accepted |
 | G29 | `POST P//v1/messages` | 400 | Empty segment | |
 | G30 | `POST P/v1/messages;x=1` | 400 | `;` | Forwarded unchanged |
