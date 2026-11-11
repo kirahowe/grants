@@ -893,18 +893,13 @@ wanted them, and it can keep its personal access token.
    reboot or a crash waits for a fingerprint, and its scheduled work doesn't
    run until someone gives one. Is that the right default for a server at
    home?
-4. **Which operations Anthropic's inference scope covers.** The scope's
-   documentation lists Messages, token counting, and Models, and doesn't
-   mention Message Batches. finance-aggregator's evaluations use batches. If
-   the scope excludes them, those runs need a rule with a wider scope or a
-   capped key behind the gateway.
-5. **Opening wrapped values at the gateway.** A task that unwraps a bank
+4. **Opening wrapped values at the gateway.** A task that unwraps a bank
    token holds it for as long as a request takes. For a credential that
    travels in a header, the gateway could unwrap it on the way out and the
    task would never hold it. SimpleFIN's access URLs are the case that would
    gain most. Is that worth building?
-6. **How approval reaches the owner in the signed build.** A window opened by
+5. **How approval reaches the owner in the signed build.** A window opened by
    a background agent isn't guaranteed to come to the front. A menu-bar item
    or a notification that the owner clicks is the likely answer.
-7. **More than one machine.** Each laptop registers its own key with every
+6. **More than one machine.** Each laptop registers its own key with every
    provider. Is there a lighter way to add a machine than repeating setup?

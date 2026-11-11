@@ -83,22 +83,27 @@ of this was tested directly.
 
 | Claim | Result | How |
 | --- | --- | --- |
-| It's available to an organization with one member | Nothing says otherwise. The only requirement stated is an admin or owner role | Read. The real answer is the owner-run check in `spike/anthropic-federation` |
-| A public key can be registered inline, with no endpoint to fetch | Yes | Read. One table on the same page says the issuer URL needs a public host, which the hand check settles |
-| ES256 is accepted, and the header needs a `kid` | Yes | Read |
+| It's available to an organization with one member | Yes. The sole owner's login was granted `org:admin`, and the service account, the issuer, and the rule were created through the API | Tested on 2026-11-11 with the hand check in `spike/anthropic-federation`, which every row below calls the hand check |
+| A public key can be registered inline, with no endpoint to fetch | Yes. The issuer's URL was `https://issuer.grants.invalid/spike`, which resolves nowhere. Anthropic registered it and exchanged its tokens | Tested with the hand check |
+| ES256 is accepted, and the header needs a `kid` | Yes. A token signed by another key under the same `kid` was refused | Tested with the hand check for ES256 and for the wrong key. A token with no `kid` wasn't tried |
 | The setup endpoints refuse API keys | Yes. They need an admin's OAuth login | Read |
 | A rule can require a fingerprint through a claim | Not safely. A rule sees a token's claims and not which key signed it | Read |
-| An exchange needs only the token | False. It also needs the ids of the rule, the organization, and the service account, and the workspace's when a rule covers more than one. The issuer sends all four every time | Read |
-| A signed identity token can be saved and used later | No, by the documentation. A token has to start now and may last no longer than the issuer's registration allows, which setup sets to ten minutes | Read. The hand check in `spike/anthropic-federation` tries an over-long token |
-| A failed exchange says why | False. Every refusal is the same 401, and the reason is in the Console's history | Read, and tested with a made-up rule id |
+| An exchange needs only the token | False. It answers 400 without the rule's id or the organization's. It answered 200 without the service account's id, which the reference lists as required, and without the workspace's, which is needed only when a rule covers more than one. The issuer sends all four every time | Tested with the hand check |
+| A signed identity token can be saved and used later | No. Under an issuer limit of 600 seconds, lifetimes of 601 and 7200 were refused and 600 was accepted. A token was also refused the second time it was presented | Tested with the hand check |
+| A failed exchange says why | False. Every refusal is the same 401, and the reason is in the Console's history | Tested with the hand check: every refusal it provoked answered 401. The history page wasn't read during the run |
 | An inline key is refreshed | Never. Replacing one takes an admin login | Read |
-| `workspace:inference` covers Message Batches | Unsupported. The scope lists Messages, token counting, and Models | Read. Open until tried |
-| A workspace spend limit applies to federated credentials | Open. Usage is attributed to the workspace, and nothing says the limit applies. The default workspace can't have a limit | Read |
+| `workspace:inference` covers Message Batches | Yes. Create, retrieve, list, results, and cancel all answered 200, and a batch of one request ran to the end. The scope's documentation still doesn't list them | Tested with the hand check |
+| A workspace spend limit applies to federated credentials | Expected, and not seen. The usage report counts a credential's requests in the rule's workspace, 30 minutes late when tried, and the reference says that workspace's quota, billing, and rate limits apply to it. Nobody has spent up to a limit to see a request refused. The default workspace can't have a limit | Counting tested with the hand check. Enforcement isn't tested |
+| A rule can mint a credential for a workspace it isn't enabled in | No. Every service account is an implicit member of the Default Workspace, but an exchange that asked for that workspace was refused, and a workspace header on a request changed nothing | Tested with the hand check |
+| How long an exchanged credential lasts | At most twice what is left of the identity token's life, and no longer than the rule's `token_lifetime_seconds`. Identity tokens with 60, 120, and 300 seconds left got 118, 239, and 598 seconds under a rule set to 600 | Tested with the hand check. The rule's reference gives the same formula |
+| Archiving a rule cuts its credentials off | Not at once. A new exchange was still accepted 27 seconds after the archive and refused at 47. A credential issued just before kept working until it expired ten minutes later, with its rule, issuer, and service account all archived | Tested with the hand check |
+| An exchanged credential needs a beta header on `/v1/messages` | No | Tested with the hand check |
+| The inference scope reaches Files or the admin endpoints | No. Files answered 403 and named the scopes that would do. The service account list answered 404 | Tested with the hand check |
 | The official SDKs accept a base URL with a path prefix over plain HTTP | Yes for Python, TypeScript, and Java | Read, in their source. Not run |
 | Claude Code works against a local base URL with a placeholder credential | Yes. It posts to `/v1/messages?beta=true` and retries on a 401 | Tested against a fake local server |
 | Doing that keeps the subscription | No. With a placeholder credential the session is billed to whoever owns the credential the gateway attaches | Read |
 | Claude Code can federate by itself | Yes, from a rule's ids and a file holding an identity token | Read |
-| The Anthropic CLI installs with `brew install ant` | False. That installs Apache Ant. The formula is `anthropics/tap/ant` | Tested with `brew info` |
+| The Anthropic CLI installs with `brew install ant` | False. That installs Apache Ant. `brew install anthropics/tap/ant` installs it, as a cask from Anthropic's tap | Tested by installing version 2.9.0 |
 
 ## Other providers and platforms
 

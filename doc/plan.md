@@ -37,10 +37,8 @@ owner can check it.
 
 Written at the end of the first build session, 2026-11-11.
 
-The code was started without waiting for the Anthropic check. The reader,
-the gateway, and the control socket are needed whichever way that check
-comes out: if it fails, they are most of the gateway in front of sealed keys
-that the next section describes.
+The code was started without waiting for the Anthropic check. The check was
+run later the same day, and it passed.
 
 | Part of milestone 1 | State |
 | --- | --- |
@@ -54,9 +52,9 @@ that the next section describes.
 | The Clojure library | Built, and tested against the real daemon |
 | finance-aggregator's first-stage changes | Not started |
 
-Three things need the owner before anything else can be learned, and
-[handoff.md](handoff.md) lists them in order: the Anthropic check, one run
-of the enclave test, and `grants init` in finance-aggregator. Until then
+Two things need the owner before anything else can be learned, and
+[handoff.md](handoff.md) lists them in order: one run of the enclave test,
+and `grants init` in finance-aggregator. Until then
 none of milestone 1's "It worked if" items that involve a real provider, a
 locked screen, or finance-aggregator has been checked.
 
@@ -66,23 +64,25 @@ starts, and the task's other grants work.
 
 ## Checks only the owner can run
 
-### The check that decides the project
+### The check that decided the project
 
-Run [spike/anthropic-federation](../spike/anthropic-federation/). It takes
-about half an hour and an admin login to the Console. It registers a
-throwaway software key with Anthropic, exchanges a signed token for a
-credential, and makes one request.
+[spike/anthropic-federation](../spike/anthropic-federation/) was run on
+2026-11-11, and it works. A one-person organization registered a throwaway
+software key with Anthropic, exchanged a signed token for a credential, and
+made a request with it. Every use case has its first step.
 
-If it works, every use case has its first step. If a one-person organization
-can't federate, no provider in the three applications does, and what remains
-is a gateway in front of sealed keys. That would still keep keys out of the
-application's reach, but other tools already do it, and the project should
-be reconsidered before anything is built.
+The same run answered four smaller questions:
 
-The same run answers four smaller questions: whether the issuer's URL has to
-look like a public address, whether the inference scope covers the batch
-endpoints, whether a workspace's spend limit counts these credentials, and
-whether Anthropic refuses an identity token that claims too long a life.
+- The issuer's URL doesn't have to look like a public address. Anthropic
+  accepted one under `issuer.grants.invalid`.
+- The inference scope covers the batch endpoints.
+- Anthropic refuses an identity token that claims too long a life.
+- A workspace's spend limit should count these credentials, and that's as
+  far as the run went. The usage report counted the run's request in the
+  rule's workspace, and a rule can't mint a credential for any other. The
+  run didn't spend up to a limit to see a request refused.
+
+[checks.md](checks.md) has each result.
 
 ### Two more, later
 
@@ -164,8 +164,8 @@ It worked if:
   account is closed.
 - The server no longer reads the Keychain item `finances-anthropic`. The
   item and the API key in the Console are deleted once the evaluation runs
-  have moved too: now, if the inference scope covers the batch endpoints, or
-  in milestone 2 with a capped key if it doesn't.
+  have moved too. They can move in this milestone, because the inference
+  scope covers the batch endpoints.
 
 ### 2. Sealed keys
 
@@ -337,7 +337,6 @@ Rules for the build:
 
 | Decision | Needed by | Recommendation |
 | --- | --- | --- |
-| Whether the Anthropic check passes | Before milestone 1 | Run it first. Everything else depends on it |
 | An Apple Developer Program membership | Milestone 4 | Enrol during milestone 2. Without it there are no fingerprints and the age store stays |
 | What an agent session may still do outside its sandbox | Milestone 3 | As little as possible. Keep pushing and `gh` with the owner. A Codex review is the one worth weighing |
 | Where finance-aggregator's live instance runs | Milestone 4 | A separate clone is the arrangement that holds. Staying in the main working copy keeps the REPL on real data and leaves a known hole |
@@ -345,18 +344,11 @@ Rules for the build:
 
 ## What could change the plan
 
-- **The Anthropic check fails.** See above.
-- **A workspace's spend limit doesn't count federated credentials.** Then
-  nothing caps what an agent can spend, and request budgets
-  ([later.md](later.md)) move into the first version.
-- **Anthropic accepts an identity token with a long life.** Then in the
-  unsigned build a signed token could be saved and used later, and the
-  design's claim about that build has to be weakened.
-- **The inference scope excludes batch requests.** finance-aggregator's
-  evaluation runs keep a capped API key behind the gateway.
-- **The issuer's URL has to be a public address.** A design edit: the URL
-  becomes one under a domain the owner controls. Nothing has to be served
-  there.
+- **A workspace's spend limit doesn't stop federated credentials.** The
+  Anthropic check showed that their requests are counted in the rule's
+  workspace. It didn't spend up to a limit to see one enforced. If a limit
+  turns out not to hold, nothing caps what an agent can spend, and request
+  budgets ([later.md](later.md)) move into the first version.
 - **Restoring or using an enclave key through the Swift bridge misbehaves.**
   The fallback is the route through Security.framework, which also worked.
 - **No good answer for servers inside a sandbox.** Agent sessions that need

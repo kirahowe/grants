@@ -31,9 +31,10 @@ started with `--standalone`.
 
 What has not been run:
 
-- Anything against Anthropic. The hand check in
-  [spike/anthropic-federation](../spike/anthropic-federation/) is still
-  open, and the rows in [checks.md](checks.md) still say so.
+- The daemon's own code against Anthropic. The hand check in
+  [spike/anthropic-federation](../spike/anthropic-federation/) was run
+  later on 2026-11-11 and passed, with OpenSSL signing the tokens.
+  [checks.md](checks.md) has each result.
 - The enclave code. It compiles and links. No key has been made with it.
 - The daemon under launchd, and so `grants init`'s install step.
 - The library inside finance-aggregator.
@@ -48,14 +49,16 @@ refuses to install a development build.
 
 ### 1. The owner's steps, in order
 
-Each of these is done at the owner's own terminal, outside an agent
+Steps 2 to 4 are done at the owner's own terminal, outside an agent
 session.
 
-1. Run the Anthropic check, as the last handoff said. Record each result in
-   [checks.md](checks.md). If a result is one of those under "What could
-   change the plan" in [plan.md](plan.md), change the documents before
-   going on. Keep the test workspace's ids if you want to use them in step
-   4.
+1. The Anthropic check. Done on 2026-11-11, and it passed. The owner made
+   the test workspace and logged in, and an agent session ran the rest at
+   the owner's request. [checks.md](checks.md) has each result, and none of
+   them changes the plan. One thing is still unseen: a spend limit refusing
+   a request. The run archived its service account, issuer, and rule, and
+   the owner deleted the test workspace afterwards, so `grants init` needs
+   a new one.
 2. Run `daemon/packaging/build.sh check-enclave`. It builds
    `daemon/build/grants` and runs the one test that makes keys in the
    Secure Enclave. It keeps nothing: the stored forms are in memory and go
@@ -80,8 +83,8 @@ session.
    observation: a locked screen, a restarted daemon, a one-minute
    credential, the Console's history.
 3. Make `grants init` do Anthropic's setup itself through the `ant`
-   command. The request bodies in the hand check have never been run, so
-   this waits for step 1 above.
+   command. The request bodies in the hand check have now been run as
+   written, and each was accepted.
 4. Milestone 2.
 
 ### 3. Decisions waiting on the owner

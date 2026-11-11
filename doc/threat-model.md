@@ -412,10 +412,12 @@ lists it.
     declare a task in any project, so a provider's rule for one application's
     prefix separates applications only as far as honest code goes.
 18. **The spending limit is the provider's.** The first version has no
-    budgets of its own and relies on a workspace's spend limit. Anthropic's
-    documentation doesn't say that the limit counts credentials from an
-    exchange. Until that's checked, nothing is known to cap what a task can
-    spend.
+    budgets of its own and relies on a workspace's spend limit. The hand
+    check showed that usage on a credential from an exchange is counted in
+    the rule's workspace, and that one can't be minted for another
+    workspace. Anthropic's reference says the workspace's quota and billing
+    apply to it. Nobody has spent up to a limit to see a request refused,
+    so the cap is expected and hasn't been seen.
 19. **An exclusion is a hole.** Whatever the owner lets a sandboxed session
     run outside its sandbox, such as a push or a nested review, runs with
     the developer's access and with arguments and repository config that the

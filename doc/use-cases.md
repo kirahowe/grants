@@ -171,11 +171,11 @@ readers, so `#grant` and `#grant/fake` are two more entries in that map.
   run from the REPL as well as from the test runner, because both are the
   `:dev` task.
 
-One question is open for the evaluation runs. They use Anthropic's batch
-endpoints, and the scope a federated credential gets doesn't list those. If
-it excludes them, the evaluations keep an API key, sealed with a spend cap
-and limited by `:allow` to the calls they make, and the Keychain item stays
-until that key is sealed.
+The evaluation runs use Anthropic's batch endpoints. The scope a federated
+credential gets doesn't list those, but the hand check on 2026-11-11 ran a
+batch with such a credential and read its result. So the evaluations need
+no API key of their own, and the Keychain item can go once they use the
+reference.
 
 ### What the owner does once, first stage
 
@@ -284,8 +284,9 @@ gives new connection ids that the application has to map onto its accounts.
 After the first stage:
 
 - An unsandboxed process can declare `:dev` and call Anthropic as this
-  application. A spend limit on the workspace should cap that, if Anthropic
-  applies the limit to these credentials, which isn't confirmed.
+  application. A spend limit on the workspace should cap that. The hand
+  check showed that usage on these credentials is counted in the workspace,
+  and didn't spend up to the limit to see it enforced.
 - The live Plaid key, the database key, and the stored bank credentials are
   exactly as exposed as today.
 
@@ -296,7 +297,7 @@ After the second stage:
   the same JVM is such a route, and so is every device on the tailnet that
   can reach the application's pages, which have no login of their own.
 - A SimpleFIN access URL is in the application's memory for as long as a sync
-  takes. Open question 5 in the design is about removing that.
+  takes. Open question 4 in the design is about removing that.
 - After a restart the scheduled sync waits for a fingerprint at the laptop.
 
 ## website-admin
