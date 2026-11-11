@@ -21,15 +21,19 @@ import (
 	"github.com/kirahowe/grants/daemon/internal/policy"
 )
 
-// Binding is what a value was sealed for. The gateway uses a sealed value
+// Binding is what a value was sealed for. The issuer uses a sealed value
 // only while the file still describes the same binding, so an edit to
-// :host or :attach can't send a key somewhere new. :allow isn't part of it,
-// because widening what a key may do is a change the approval covers.
+// :host or :attach can't send a key somewhere new, and a key the gateway
+// attaches can't be turned into one a task may read. :allow isn't part of
+// it, because widening what a key may do is a change the approval covers.
 type Binding struct {
 	App   string
 	Grant string // without the colon, such as "plaid/sandbox"
 	Slot  string
-	Host  string
+	// Kind is how the value is used: policy.HTTP for one the gateway
+	// attaches to requests, policy.Value for one a task reads.
+	Kind  string
+	Host  string // empty for a value a task reads
 	Bound string
 	// Attach is every header the slot appears in, with its template, as
 	// policy.Grant.Uses writes them.
@@ -43,6 +47,7 @@ func BindingOf(app string, g *policy.Grant, slot string) Binding {
 		App:    app,
 		Grant:  g.Name,
 		Slot:   slot,
+		Kind:   g.Provider,
 		Host:   g.Host,
 		Bound:  g.Bound,
 		Attach: string(g.Uses(slot)),
@@ -57,6 +62,9 @@ func (b Binding) Differences(file Binding) []string {
 	if b.App != file.App || b.Grant != file.Grant || b.Slot != file.Slot {
 		out = append(out, "the grant it belongs to")
 	}
+	if b.Kind != file.Kind {
+		out = append(out, fmt.Sprintf("how it's used (sealed %s, and the file now has it %s)", uses[b.Kind], uses[file.Kind]))
+	}
 	if b.Host != file.Host {
 		out = append(out, fmt.Sprintf("the host (sealed for %s, and the file says %s)", b.Host, file.Host))
 	}
@@ -69,13 +77,20 @@ func (b Binding) Differences(file Binding) []string {
 	return out
 }
 
+// uses says what each kind means for a value, for Differences.
+var uses = map[string]string{
+	policy.HTTP:  "for the gateway to attach to requests",
+	policy.Value: "for a task to read",
+}
+
 // Record is one sealed value as it is stored.
 type Record struct {
 	V      int            `json:"v"`
 	App    string         `json:"app"`
 	Grant  string         `json:"grant"`
 	Slot   string         `json:"slot"`
-	Host   string         `json:"host"`
+	Kind   string         `json:"kind"`
+	Host   string         `json:"host,omitzero"`
 	Bound  string         `json:"bound"`
 	Attach jsontext.Value `json:"attach"`
 	Key    string         `json:"key"`    // KeyID of the key it was sealed to
@@ -84,7 +99,7 @@ type Record struct {
 
 // Binding returns what the record says its value was sealed for.
 func (r *Record) Binding() Binding {
-	return Binding{App: r.App, Grant: r.Grant, Slot: r.Slot, Host: r.Host, Bound: r.Bound, Attach: string(r.Attach)}
+	return Binding{App: r.App, Grant: r.Grant, Slot: r.Slot, Kind: r.Kind, Host: r.Host, Bound: r.Bound, Attach: string(r.Attach)}
 }
 
 var b64 = base64.RawURLEncoding
@@ -103,7 +118,7 @@ func KeyID(public *ecdh.PublicKey) string {
 // bytes.
 func info(b Binding, keyID string) []byte {
 	out := []byte("grants seal v1")
-	for _, field := range []string{b.App, b.Grant, b.Slot, b.Host, b.Bound, b.Attach, keyID} {
+	for _, field := range []string{b.App, b.Grant, b.Slot, b.Kind, b.Host, b.Bound, b.Attach, keyID} {
 		out = binary.BigEndian.AppendUint32(out, uint32(len(field)))
 		out = append(out, field...)
 	}
@@ -123,7 +138,7 @@ func Seal(public *ecdh.PublicKey, b Binding, value []byte) (*Record, error) {
 		return nil, err
 	}
 	return &Record{
-		V: 1, App: b.App, Grant: b.Grant, Slot: b.Slot, Host: b.Host, Bound: b.Bound,
+		V: 1, App: b.App, Grant: b.Grant, Slot: b.Slot, Kind: b.Kind, Host: b.Host, Bound: b.Bound,
 		Attach: jsontext.Value(b.Attach), Key: id, Sealed: b64.EncodeToString(sealed),
 	}, nil
 }

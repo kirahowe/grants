@@ -48,7 +48,7 @@ func TestBindingOf(t *testing.T) {
 	b := BindingOf("finance-aggregator", g, "secret")
 	want := Binding{
 		App: "finance-aggregator", Grant: "plaid/sandbox", Slot: "secret",
-		Host: "sandbox.plaid.com", Bound: "test",
+		Kind: "http", Host: "sandbox.plaid.com", Bound: "test",
 		Attach: `[["PLAID-SECRET",{"slot":"secret"}],["authorization",["Basic ",{"slot":"client-id"},":",{"slot":"secret"}]]]`,
 	}
 	if b != want {
@@ -104,6 +104,7 @@ func TestAnEditedRecordDoesntOpen(t *testing.T) {
 		"app":    func(r *Record) { r.App = "other" },
 		"grant":  func(r *Record) { r.Grant = "plaid/live" },
 		"slot":   func(r *Record) { r.Slot = "client-id" },
+		"kind":   func(r *Record) { r.Kind = "value" },
 		"host":   func(r *Record) { r.Host = "evil.example.com" },
 		"bound":  func(r *Record) { r.Bound = "live" },
 		"attach": func(r *Record) { r.Attach = []byte(`[["x-other",{"slot":"secret"}]]`) },
@@ -164,12 +165,57 @@ func TestDifferences(t *testing.T) {
 
 func TestParseRefusesWhatItDoesntKnow(t *testing.T) {
 	for _, raw := range []string{
-		`{"v":2,"app":"a","grant":"g","slot":"s","host":"h.example","bound":"test","attach":[],"key":"k","sealed":"x"}`,
-		`{"v":1,"app":"a","grant":"g","slot":"s","host":"h.example","bound":"test","attach":[],"key":"k","sealed":"x","extra":1}`,
+		`{"v":2,"app":"a","grant":"g","slot":"s","kind":"http","host":"h.example","bound":"test","attach":[],"key":"k","sealed":"x"}`,
+		`{"v":1,"app":"a","grant":"g","slot":"s","kind":"http","host":"h.example","bound":"test","attach":[],"key":"k","sealed":"x","extra":1}`,
 		`not json`,
 	} {
 		if _, err := Parse([]byte(raw)); err == nil {
 			t.Errorf("parsed %s", raw)
 		}
+	}
+}
+
+// A :value grant's one value is bound to the grant and its bound, and to
+// being a value a task reads. A key sealed for the gateway to attach
+// doesn't become readable because the file was edited to call it a value.
+func TestAValueGrantsBinding(t *testing.T) {
+	read := func(grant string) *policy.Grant {
+		t.Helper()
+		f, err := policy.Read([]byte(`{:app "shop" :grants {:db ` + grant + `} :tasks {}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f.Grant("db")
+	}
+	value := read(`{:provider :value :bound :test}`)
+	if got := value.Slots(); len(got) != 1 || got[0] != "value" {
+		t.Errorf("slots %v", got)
+	}
+	b := BindingOf("shop", value, "value")
+	if want := (Binding{App: "shop", Grant: "db", Slot: "value", Kind: "value", Bound: "test", Attach: "[]"}); b != want {
+		t.Errorf("binding %+v", b)
+	}
+
+	key := newKey(t)
+	r, err := Seal(key.PublicKey(), b, []byte("postgres://app:pw@db.example/app\nwith a second line"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := r.Marshal()
+	if strings.Contains(string(raw), `"host"`) {
+		t.Errorf("a value's record names a host: %s", raw)
+	}
+	back, err := Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := back.Open(key); err != nil || string(got) != "postgres://app:pw@db.example/app\nwith a second line" {
+		t.Errorf("opened %q, %v", got, err)
+	}
+
+	attached := BindingOf("shop", read(`{:provider :http :host "api.example.com" :bound :test :attach {"x-key" :value} :allow []}`), "value")
+	got := attached.Differences(b)
+	if len(got) != 3 || got[0] != "how it's used (sealed for the gateway to attach to requests, and the file now has it for a task to read)" {
+		t.Errorf("an attached key that the file now calls a value: %v", got)
 	}
 }
