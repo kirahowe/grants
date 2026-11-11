@@ -9,6 +9,7 @@
 package softkey
 
 import (
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -35,6 +36,26 @@ func (Store) Create() ([]byte, error) {
 
 // Open restores a key from its PKCS #8 encoding.
 func (Store) Open(stored []byte) (keystore.Key, error) {
+	key, err := parse(stored)
+	if err != nil {
+		return nil, err
+	}
+	return softKey{key}, nil
+}
+
+// CreateSealing returns a new sealing key's PKCS #8 encoding.
+func (s Store) CreateSealing() ([]byte, error) { return s.Create() }
+
+// OpenSealing restores a sealing key from its PKCS #8 encoding.
+func (Store) OpenSealing(stored []byte) (ecdh.KeyExchanger, error) {
+	key, err := parse(stored)
+	if err != nil {
+		return nil, err
+	}
+	return key.ECDH()
+}
+
+func parse(stored []byte) (*ecdsa.PrivateKey, error) {
 	parsed, err := x509.ParsePKCS8PrivateKey(stored)
 	if err != nil {
 		return nil, err
@@ -43,7 +64,7 @@ func (Store) Open(stored []byte) (keystore.Key, error) {
 	if !ok || key.Curve != elliptic.P256() {
 		return nil, errors.New("softkey: the stored key isn't a P-256 key")
 	}
-	return softKey{key}, nil
+	return key, nil
 }
 
 type softKey struct{ key *ecdsa.PrivateKey }

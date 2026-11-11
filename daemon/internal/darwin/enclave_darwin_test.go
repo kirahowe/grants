@@ -3,7 +3,10 @@
 package darwin
 
 import (
+	"bytes"
+	"crypto/ecdh"
 	"crypto/ecdsa"
+	"crypto/rand"
 	"crypto/sha256"
 	"math/big"
 	"os"
@@ -62,6 +65,60 @@ func TestEnclaveKey(t *testing.T) {
 		t.Error("a damaged stored form opened")
 	}
 	if _, err := (Enclave{}).Open(nil); err == nil {
+		t.Error("an empty stored form opened")
+	}
+}
+
+// The sealing key is the one sealed values are encrypted to. Whoever seals
+// makes a key of their own and agrees with the enclave key's public half.
+// The enclave has to reach the same secret from the other side.
+func TestEnclaveSealingKey(t *testing.T) {
+	if os.Getenv("GRANTS_ENCLAVE_TEST") != "1" {
+		t.Skip("set GRANTS_ENCLAVE_TEST=1 to make keys in the Secure Enclave")
+	}
+	stored, err := Enclave{}.CreateSealing()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := Enclave{}.OpenSealing(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Enclave{}.OpenSealing(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !first.PublicKey().Equal(second.PublicKey()) {
+		t.Error("the same stored form gave two public keys")
+	}
+
+	sealer, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := sealer.ECDH(first.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := second.ECDH(sealer.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 32 || !bytes.Equal(got, want) {
+		t.Error("the enclave and the sealer reached different secrets")
+	}
+
+	// A signing key's stored form isn't a sealing key.
+	signing, err := Enclave{}.Create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key, err := (Enclave{}).OpenSealing(signing); err == nil {
+		if secret, err := key.ECDH(sealer.PublicKey()); err == nil && bytes.Equal(secret, want) {
+			t.Error("a signing key's stored form agreed as the sealing key")
+		}
+	}
+	if _, err := (Enclave{}).OpenSealing(nil); err == nil {
 		t.Error("an empty stored form opened")
 	}
 }

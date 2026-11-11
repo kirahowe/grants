@@ -2,7 +2,7 @@
 # Builds the grants binary with its Secure Enclave library.
 #
 #   packaging/build.sh                 build ./grants
-#   packaging/build.sh check-enclave   also run the test that makes real
+#   packaging/build.sh check-enclave   also run the tests that make real
 #                                      enclave keys. Run this one yourself,
 #                                      at the keyboard, not from an agent.
 #
@@ -24,7 +24,7 @@ export CGO_ENABLED=1
 export CGO_LDFLAGS="$out/libgrantsnative.a"
 
 if [ "${1:-}" = "check-enclave" ]; then
-  GRANTS_ENCLAVE_TEST=1 go test -tags enclave -count=1 -run TestEnclaveKey -v ./internal/darwin/
+  GRANTS_ENCLAVE_TEST=1 go test -tags enclave -count=1 -run 'TestEnclave' -v ./internal/darwin/
 fi
 
 go build -tags enclave -trimpath -o "$out/grants" ./cmd/grants

@@ -9,10 +9,14 @@ package darwin
 int32_t grants_enclave_create(uint8_t *blob, long capacity, long *length);
 int32_t grants_enclave_public(const uint8_t *blob, long length, uint8_t *point);
 int32_t grants_enclave_sign(const uint8_t *blob, long length, const uint8_t *message, long message_length, uint8_t *signature);
+int32_t grants_enclave_sealing_create(uint8_t *blob, long capacity, long *length);
+int32_t grants_enclave_sealing_public(const uint8_t *blob, long length, uint8_t *point);
+int32_t grants_enclave_sealing_agree(const uint8_t *blob, long length, const uint8_t *peer, uint8_t *secret);
 */
 import "C"
 
 import (
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"errors"
@@ -37,6 +41,8 @@ var enclaveErrors = map[C.int32_t]string{
 	4: "the key's stored form is larger than expected",
 	5: "the stored key can't be restored. It was made on another machine, or the file is damaged",
 	6: "the Secure Enclave refused to sign",
+	7: "the other side's public key isn't a P-256 point",
+	8: "the Secure Enclave refused to agree on a secret",
 }
 
 func enclaveError(rc C.int32_t) error {
@@ -93,4 +99,59 @@ func (k enclaveKey) Sign(message []byte) ([]byte, error) {
 		return nil, enclaveError(rc)
 	}
 	return signature, nil
+}
+
+// CreateSealing makes a key-agreement key in the enclave and returns its
+// stored form.
+func (Enclave) CreateSealing() ([]byte, error) {
+	blob := make([]byte, 1024)
+	var length C.long
+	if rc := C.grants_enclave_sealing_create((*C.uint8_t)(unsafe.Pointer(&blob[0])), C.long(len(blob)), &length); rc != 0 {
+		return nil, enclaveError(rc)
+	}
+	return blob[:length], nil
+}
+
+// OpenSealing restores a sealing key from its stored form. It fails for a
+// form made on another machine.
+func (Enclave) OpenSealing(stored []byte) (ecdh.KeyExchanger, error) {
+	if len(stored) == 0 {
+		return nil, enclaveError(5)
+	}
+	point := make([]byte, 65)
+	if rc := C.grants_enclave_sealing_public((*C.uint8_t)(unsafe.Pointer(&stored[0])), C.long(len(stored)), (*C.uint8_t)(unsafe.Pointer(&point[0]))); rc != 0 {
+		return nil, enclaveError(rc)
+	}
+	public, err := ecdh.P256().NewPublicKey(point)
+	if err != nil {
+		return nil, err
+	}
+	return enclaveSealingKey{stored: append([]byte(nil), stored...), public: public}, nil
+}
+
+type enclaveSealingKey struct {
+	stored []byte
+	public *ecdh.PublicKey
+}
+
+func (k enclaveSealingKey) PublicKey() *ecdh.PublicKey { return k.public }
+
+func (k enclaveSealingKey) Curve() ecdh.Curve { return ecdh.P256() }
+
+// ECDH returns the secret this key shares with a peer's public key. The
+// enclave does the arithmetic.
+func (k enclaveSealingKey) ECDH(peer *ecdh.PublicKey) ([]byte, error) {
+	point := peer.Bytes()
+	if peer.Curve() != ecdh.P256() || len(point) != 65 {
+		return nil, enclaveError(7)
+	}
+	secret := make([]byte, 32)
+	rc := C.grants_enclave_sealing_agree(
+		(*C.uint8_t)(unsafe.Pointer(&k.stored[0])), C.long(len(k.stored)),
+		(*C.uint8_t)(unsafe.Pointer(&point[0])),
+		(*C.uint8_t)(unsafe.Pointer(&secret[0])))
+	if rc != 0 {
+		return nil, enclaveError(rc)
+	}
+	return secret, nil
 }
