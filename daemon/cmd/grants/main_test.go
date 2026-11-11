@@ -559,3 +559,28 @@ func TestValueGrant(t *testing.T) {
 	m.noTrace("p ss@db.example", outputs...)
 	m.noTrace("MIGHAgEAMBMGByqGSM49", outputs...)
 }
+
+// The whole file for an application that used to read a .env: no tasks,
+// and the variables at the top.
+func TestAFileWithNoTasks(t *testing.T) {
+	m := newMachineWith(t, `{:app "sample"
+ :grants {:database-url {:provider :value :bound :test}}
+ :env {"DATABASE_URL" :database-url}}`)
+	if out, code := m.grantsStdin("", "postgres://db.example/app\n", "seal", ":database-url"); code != 0 {
+		t.Fatalf("seal: status %d\n%s", code, out)
+	}
+	out, code := m.grants("src/deep", "run", "--", "sh", "-c", `printf '[%s]' "$DATABASE_URL"`)
+	if code != 0 || out != "[postgres://db.example/app]" {
+		t.Errorf("run with no task named: status %d\n%s", code, out)
+	}
+	if out, code := m.grants("", "run", "default", "--", "true"); code != 0 {
+		t.Errorf("run default: status %d\n%s", code, out)
+	}
+	out, code = m.grants("", "run", "dev", "--", "true")
+	if code != 1 || !strings.Contains(out, "no :tasks") || !strings.Contains(out, ":default") {
+		t.Errorf("run with a task the file doesn't have: status %d\n%s", code, out)
+	}
+	if out, _ := m.grants("", "log", "-n", "20"); !strings.Contains(out, "task=default") {
+		t.Errorf("the log doesn't name the task:\n%s", out)
+	}
+}

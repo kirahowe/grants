@@ -14,7 +14,8 @@ import (
 // Canonical returns the file's canonical form: the JSON of doc/protocol.md
 // section 1.3, serialised as RFC 8785 describes. It mirrors the file as
 // written, except that the three vectors whose order has no meaning are
-// sorted: a task's :grants, a task's :egress, and every :allow.
+// sorted: a task's :grants, a task's :egress, and every :allow. A file with
+// no :tasks has none in its canonical form either.
 func (f *File) Canonical() []byte {
 	grants := object{}
 	for _, g := range f.Grants {
@@ -36,29 +37,29 @@ func (f *File) Canonical() []byte {
 		grants[g.Name] = o
 	}
 
-	tasks := object{}
-	for _, t := range f.Tasks {
-		o := object{"grants": sortedStrings(t.Grants)}
-		if t.Env != nil {
-			env := object{}
-			for _, e := range t.Env {
-				if e.Paired {
-					env[e.Name] = []any{e.Grant, e.Suffix}
-				} else {
-					env[e.Name] = e.Grant
-				}
+	top := object{"app": f.App, "grants": grants}
+	if f.Implicit {
+		// The one task of a file with no :tasks isn't written, because the
+		// file doesn't write it. Its :env is, where the file put it.
+		if env := f.Tasks[0].Env; env != nil {
+			top["env"] = canonicalEnv(env)
+		}
+	} else {
+		tasks := object{}
+		for _, t := range f.Tasks {
+			o := object{"grants": sortedStrings(t.Grants)}
+			if t.Env != nil {
+				o["env"] = canonicalEnv(t.Env)
 			}
-			o["env"] = env
+			if t.Egress != nil {
+				o["egress"] = sortedStrings(t.Egress)
+			}
+			tasks[t.Name] = o
 		}
-		if t.Egress != nil {
-			o["egress"] = sortedStrings(t.Egress)
+		top["tasks"] = tasks
+		if f.DefaultTask != "" {
+			top["default-task"] = f.DefaultTask
 		}
-		tasks[t.Name] = o
-	}
-
-	top := object{"app": f.App, "grants": grants, "tasks": tasks}
-	if f.DefaultTask != "" {
-		top["default-task"] = f.DefaultTask
 	}
 	var b bytes.Buffer
 	writeJCS(&b, top)
@@ -73,6 +74,18 @@ func (f *File) Hash() string {
 }
 
 type object = map[string]any
+
+func canonicalEnv(entries []Env) object {
+	env := object{}
+	for _, e := range entries {
+		if e.Paired {
+			env[e.Name] = []any{e.Grant, e.Suffix}
+		} else {
+			env[e.Name] = e.Grant
+		}
+	}
+	return env
+}
 
 // canonicalTemplate writes a header's template as the canonical form does. A
 // slot becomes {"slot": name}, so it can't be confused with literal text. A

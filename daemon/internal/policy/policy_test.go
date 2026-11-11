@@ -120,7 +120,14 @@ func TestSchema(t *testing.T) {
 
 		{"no :app", `{:grants {} :tasks {}}`, MissingKey},
 		{"no :grants", `{:app "a" :tasks {}}`, MissingKey},
-		{"no :tasks", `{:app "a" :grants {}}`, MissingKey},
+		{"no :tasks", `{:app "a" :grants {}}`, ""},
+		{"no :tasks, and an :env", `{:app "a" :grants {:g {:provider :anthropic}} :env {"X" :g "Y" [:g "/v1"]}}`, ""},
+		{"an :env beside :tasks", `{:app "a" :grants {:g {:provider :anthropic}} :tasks {} :env {"X" :g}}`, UnknownKey},
+		{"a :default-task with no :tasks", `{:app "a" :grants {} :default-task :default}`, UnknownTask},
+		{"a top-level :env naming an unknown grant", `{:app "a" :grants {} :env {"X" :g}}`, UnknownGrant},
+		{"a top-level :env as a vector", `{:app "a" :grants {} :env []}`, edn.WrongType},
+		{"a top-level :env with a reserved variable", `{:app "a" :grants {:g {:provider :anthropic}} :env {"GRANTS_X" :g}}`, BadVariable},
+		{"a top-level :egress", `{:app "a" :grants {} :egress []}`, UnknownKey},
 		{":app as a keyword", `{:app :a :grants {} :tasks {}}`, edn.WrongType},
 		{":app empty", `{:app "" :grants {} :tasks {}}`, BadApp},
 		{":app with a colon", `{:app "a:b" :grants {} :tasks {}}`, BadApp},
@@ -313,4 +320,47 @@ func FuzzRead(f *testing.F) {
 			t.Fatalf("hash %q", h)
 		}
 	})
+}
+
+// A file with no :tasks is one task that lists every grant.
+func TestAFileWithNoTasks(t *testing.T) {
+	f, err := Read([]byte(`{:app "shop"
+ :grants {:database-url {:provider :value :bound :test}
+          :llm/claude   {:provider :anthropic}}
+ :env {"DATABASE_URL" :database-url
+       "CLAUDE_URL"   [:llm/claude "/v1"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.Implicit || f.DefaultTask != DefaultTaskName || len(f.Tasks) != 1 {
+		t.Fatalf("file %+v", f)
+	}
+	task := f.Task("default")
+	if task == nil || !task.Lists("database-url") || !task.Lists("llm/claude") || len(task.Grants) != 2 {
+		t.Fatalf("the one task: %+v", task)
+	}
+	if len(task.Env) != 2 || task.Env[0] != (Env{Name: "DATABASE_URL", Grant: "database-url"}) ||
+		task.Env[1] != (Env{Name: "CLAUDE_URL", Grant: "llm/claude", Suffix: "/v1", Paired: true}) {
+		t.Errorf("its env: %+v", task.Env)
+	}
+	want := `{"app":"shop","env":{"CLAUDE_URL":["llm/claude","/v1"],"DATABASE_URL":"database-url"},` +
+		`"grants":{"database-url":{"bound":"test","provider":"value"},"llm/claude":{"provider":"anthropic"}}}`
+	if got := string(f.Canonical()); got != want {
+		t.Errorf("canonical form:\n got %s\nwant %s", got, want)
+	}
+
+	// Writing the task out is a different file, and hashes differently.
+	explicit, err := Read([]byte(`{:app "shop"
+ :grants {:database-url {:provider :value :bound :test}
+          :llm/claude   {:provider :anthropic}}
+ :tasks {:default {:grants [:database-url :llm/claude]
+                   :env {"DATABASE_URL" :database-url
+                         "CLAUDE_URL"   [:llm/claude "/v1"]}}}
+ :default-task :default}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if explicit.Implicit || explicit.Hash() == f.Hash() {
+		t.Errorf("the explicit file: implicit %v, same hash %v", explicit.Implicit, explicit.Hash() == f.Hash())
+	}
 }

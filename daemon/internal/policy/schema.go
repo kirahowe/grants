@@ -10,11 +10,11 @@ import (
 // check applies the schema to a file the grammar accepted. Anything the
 // schema doesn't list is refused.
 func check(top edn.Value) (*File, error) {
-	fields, err := keywordFields(top, "the file", "app", "grants", "tasks", "default-task")
+	fields, err := keywordFields(top, "the file", "app", "grants", "tasks", "default-task", "env")
 	if err != nil {
 		return nil, err
 	}
-	if err := require(top, fields, "the file", "app", "grants", "tasks"); err != nil {
+	if err := require(top, fields, "the file", "app", "grants"); err != nil {
 		return nil, err
 	}
 
@@ -44,7 +44,13 @@ func check(top edn.Value) (*File, error) {
 		f.Grants = append(f.Grants, g)
 	}
 
-	tasks := fields["tasks"]
+	tasks, ok := fields["tasks"]
+	if !ok {
+		return checkOneTask(f, top, fields)
+	}
+	if _, ok := fields["env"]; ok {
+		return nil, edn.Errorf(UnknownKey, keyLine(top, "env"), ":env at the top of the file is for a file with no :tasks. This file has tasks, so put :env in the task it's for")
+	}
 	if err := want(tasks, edn.Map, ":tasks"); err != nil {
 		return nil, err
 	}
@@ -72,6 +78,45 @@ func check(top edn.Value) (*File, error) {
 		f.DefaultTask = def.Text
 	}
 	return f, nil
+}
+
+// checkOneTask finishes a file with no :tasks. The file is then one task
+// that lists every grant, and a top-level :env is that task's.
+func checkOneTask(f *File, top edn.Value, fields map[string]edn.Value) (*File, error) {
+	if def, ok := fields["default-task"]; ok {
+		return nil, edn.Errorf(UnknownTask, def.Line, ":default-task names %s, and the file has no :tasks. A file with no :tasks is one task, :%s, which lists every grant", def, DefaultTaskName)
+	}
+	t := &Task{Name: DefaultTaskName, Line: top.Line}
+	for _, g := range f.Grants {
+		t.Grants = append(t.Grants, g.Name)
+	}
+	if env, ok := fields["env"]; ok {
+		if err := want(env, edn.Map, ":env"); err != nil {
+			return nil, err
+		}
+		t.Env = []Env{}
+		for _, e := range env.Entries {
+			entry, err := checkEnv(f, t, "", e)
+			if err != nil {
+				return nil, err
+			}
+			t.Env = append(t.Env, entry)
+		}
+	}
+	f.Tasks = []*Task{t}
+	f.DefaultTask = DefaultTaskName
+	f.Implicit = true
+	return f, nil
+}
+
+// keyLine is the line a map's keyword key starts on.
+func keyLine(m edn.Value, name string) int {
+	for _, e := range m.Entries {
+		if e.Key.Kind == edn.Keyword && e.Key.Text == name {
+			return e.Key.Line
+		}
+	}
+	return m.Line
 }
 
 func checkGrant(name, v edn.Value) (*Grant, error) {
@@ -369,6 +414,8 @@ func checkTask(f *File, name, v edn.Value) (*Task, error) {
 	return t, nil
 }
 
+// checkEnv reads one entry of an :env. where names the task it belongs to,
+// and is empty for the :env of a file with no :tasks.
 func checkEnv(f *File, t *Task, where string, e edn.Entry) (Env, error) {
 	if e.Key.Kind != edn.String || !validVariable(e.Key.Text) {
 		return Env{}, edn.Errorf(BadVariable, e.Key.Line, "%s isn't a variable name :env can set. A name is letters, digits, and underscores, doesn't start with a digit, and doesn't start with GRANTS_", e.Key)
@@ -390,7 +437,11 @@ func checkEnv(f *File, t *Task, where string, e edn.Entry) (Env, error) {
 	if err := want(grant, edn.Keyword, "the grant for "+e.Key.String()); err != nil {
 		return Env{}, err
 	}
-	if !t.Lists(grant.Text) {
+	switch {
+	case t.Lists(grant.Text):
+	case where == "":
+		return Env{}, edn.Errorf(UnknownGrant, grant.Line, ":env gives %s the grant %s, and :grants has no grant with that name", e.Key, grant)
+	default:
 		return Env{}, edn.Errorf(UnknownGrant, grant.Line, ":env gives %s the grant %s, and %s doesn't list that grant", e.Key, grant, where)
 	}
 	if env.Paired && f.Grant(grant.Text).Provider == Value {

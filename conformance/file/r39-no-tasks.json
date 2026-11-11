@@ -1,0 +1,1 @@
+{"app":"shop","grants":{"database-url":{"bound":"test","provider":"value"},"mail":{"allow":[["post","/emails"]],"attach":{"authorization":["Bearer ",{"slot":"key"}]},"bound":"capped","host":"api.mail.example","provider":"http"}}}

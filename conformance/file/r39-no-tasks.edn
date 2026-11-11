@@ -1,0 +1,15 @@
+;; A file with no :tasks is one task, :default, that lists every grant.
+;; Tasks come in when some process should get fewer grants than another.
+{:app "shop"
+
+ :grants
+ {:database-url
+  {:provider :value
+   :bound    :test}
+
+  :mail
+  {:provider :http
+   :host     "api.mail.example"
+   :bound    :capped
+   :attach   {"authorization" ["Bearer " :key]}
+   :allow    [[:post "/emails"]]}}}

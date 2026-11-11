@@ -575,3 +575,60 @@ func TestReadinessAndTest(t *testing.T) {
 		t.Errorf("tasks %+v", tasks)
 	}
 }
+
+// T12 to T14 are from doc/vectors.md: a file with no :tasks.
+
+const noTasksFile = `{:app "shop"
+ :grants {:database-url {:provider :value :bound :test}
+          :mail {:provider :http :host "api.mail.example" :bound :capped
+                 :attach {"authorization" ["Bearer " :key]}
+                 :allow [[:post "/emails"]]}}
+ :env {"DATABASE_URL" :database-url
+       "MAIL_URL"     :mail}}`
+
+func TestT12AFileWithNoTasksIsOneTask(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, noTasksFile)
+	if err := f.Seal(f.dir, "database-url", map[string]string{"value": "postgres://db.example/app"}); err != nil {
+		t.Fatal(err.Message)
+	}
+	r := f.declare(t, "", tokenA)
+	if r.App != "shop" || r.Task != "default" {
+		t.Errorf("running %+v", r)
+	}
+	if r.Env["DATABASE_URL"] != "postgres://db.example/app" || r.Env["MAIL_URL"] != "http://127.0.0.1:7465/t/"+tokenA+"/mail" || len(r.Unset) != 0 {
+		t.Errorf("env %v, unset %+v", r.Env, r.Unset)
+	}
+	gt := f.Task(tokenA)
+	task := gt.File.Task(gt.Name)
+	if task == nil || !task.Lists("database-url") || !task.Lists("mail") {
+		t.Errorf("the task lists %+v", task)
+	}
+	// The task can be named, too.
+	if named := f.declare(t, "default", tokenB); named.Task != "default" {
+		t.Errorf("declared by name: %+v", named)
+	}
+	if problem, err := f.Test(context.Background(), f.dir, "database-url"); err != nil || problem != nil {
+		t.Errorf("testing a grant of a file with no tasks: %+v, %+v", problem, err)
+	}
+}
+
+func TestT13AFileWithNoTasksHasNoOtherTask(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, noTasksFile)
+	_, err := f.Declare(f.dir, "dev", tokenA)
+	wantCode(t, err, NoTask)
+	if !strings.Contains(err.Message, ":default") {
+		t.Errorf("the message doesn't name the one task: %s", err.Message)
+	}
+}
+
+func TestT14ALiveGrantInAFileWithNoTasks(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, strings.Replace(noTasksFile, ":bound :capped", ":bound :live", 1))
+	_, err := f.Declare(f.dir, "", tokenA)
+	wantCode(t, err, Unsupported)
+	if !strings.Contains(err.Message, ":mail") || !strings.Contains(err.Message, ":tasks") {
+		t.Errorf("the message doesn't say which grant or what to do: %s", err.Message)
+	}
+}

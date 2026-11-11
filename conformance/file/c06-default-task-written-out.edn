@@ -1,0 +1,20 @@
+;; r39-no-tasks.edn with its one task written out. It gives the same
+;; access, and it is a different file.
+{:app "shop"
+
+ :grants
+ {:database-url
+  {:provider :value
+   :bound    :test}
+
+  :mail
+  {:provider :http
+   :host     "api.mail.example"
+   :bound    :capped
+   :attach   {"authorization" ["Bearer " :key]}
+   :allow    [[:post "/emails"]]}}
+
+ :tasks
+ {:default {:grants [:database-url :mail]}}
+
+ :default-task :default}

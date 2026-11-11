@@ -39,6 +39,9 @@ const (
 // ValueSlot is the name of a :value grant's one slot.
 const ValueSlot = "value"
 
+// DefaultTaskName is the name of the one task of a file with no :tasks.
+const DefaultTaskName = "default"
+
 // Bounds.
 const (
 	Test     = "test"
@@ -53,6 +56,12 @@ type File struct {
 	Grants      []*Grant // in the order written
 	Tasks       []*Task  // in the order written
 	DefaultTask string   // empty when the file names none
+
+	// Implicit is true for a file with no :tasks. Such a file is one task,
+	// named DefaultTaskName, that lists every grant, and its :env sits at
+	// the top level. Tasks then holds that one task and DefaultTask names
+	// it.
+	Implicit bool
 }
 
 // Grant returns the grant with this name, such as "plaid/sandbox", or nil.

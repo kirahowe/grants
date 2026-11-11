@@ -1,0 +1,4 @@
+{:app "shop"
+ :grants {:database-url {:provider :value :bound :test}}
+ :env {"DATABASE_URL" :database-url
+       "OTHER_URL"    :other}}

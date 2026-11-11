@@ -1,0 +1,17 @@
+;; With no :tasks, the one task's :env sits at the top of the file. This is
+;; the whole file for an application that used to read a .env.
+{:app "shop"
+
+ :grants
+ {:database-url {:provider :value :bound :test}
+  :session-key  {:provider :value :bound :test}
+  :llm/openai   {:provider :http
+                 :host     "api.openai.com"
+                 :bound    :capped
+                 :attach   {"authorization" ["Bearer " :key]}
+                 :allow    [[:post "/v1/responses"]]}}
+
+ :env
+ {"DATABASE_URL"    :database-url
+  "SESSION_SECRET"  :session-key
+  "OPENAI_BASE_URL" [:llm/openai "/v1"]}}

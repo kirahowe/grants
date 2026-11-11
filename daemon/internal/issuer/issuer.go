@@ -220,11 +220,18 @@ func (i *Issuer) declare(dir, name, token string) (*Running, *Error) {
 		}
 	}
 	listed := file.Task(name)
-	if listed == nil {
+	switch {
+	case listed == nil && file.Implicit:
+		return nil, refuse(NoTask, "%s has no :tasks, so its one task is :%s, and there is no task :%s", filepath.Join(dir, "grants.edn"), policy.DefaultTaskName, name)
+	case listed == nil:
 		return nil, refuse(NoTask, "%s has no task :%s", filepath.Join(dir, "grants.edn"), name)
 	}
 	for _, g := range listed.Grants {
-		if file.Grant(g).Bound == policy.Live {
+		switch {
+		case file.Grant(g).Bound != policy.Live:
+		case file.Implicit:
+			return nil, refuse(Unsupported, "%s has no :tasks, so its one task lists every grant, and :%s is a live grant, which this build can't serve. Live keys need the signed build. Until then, give the file :tasks and leave :%s out of the ones you run", filepath.Join(dir, "grants.edn"), g, g)
+		default:
 			return nil, refuse(Unsupported, "the task :%s lists :%s, which is a live grant, and this is the %s build. Live keys need the signed build", name, g, i.cfg.Build)
 		}
 	}
