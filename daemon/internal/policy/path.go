@@ -129,3 +129,17 @@ func (r Rule) Matches(method string, segments []string) bool {
 	}
 	return true
 }
+
+// MustRule builds a rule from a wire method and a pattern, and panics if
+// either is malformed. It is for the lists built into the daemon.
+func MustRule(method, pattern string) Rule {
+	segments, ok := splitPattern(pattern)
+	valid := false
+	for _, m := range methods {
+		valid = valid || m == method
+	}
+	if !ok || !valid {
+		panic("policy: bad built-in rule " + method + " " + pattern)
+	}
+	return Rule{Method: method, Pattern: pattern, segments: segments}
+}
