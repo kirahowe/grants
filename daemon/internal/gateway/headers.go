@@ -13,8 +13,9 @@ import (
 // doc/protocol.md section 3.6. Upgrade and Trailer refuse a request before
 // this runs, and are here so the function stands on its own.
 var droppedRequest = []string{
-	// Hop by hop.
-	"connection", "keep-alive", "proxy-connection", "te", "transfer-encoding", "expect", "upgrade", "trailer",
+	// Hop by hop. HTTP2-Settings travels with an offer of cleartext HTTP/2,
+	// which the gateway doesn't pass on.
+	"connection", "keep-alive", "proxy-connection", "te", "transfer-encoding", "expect", "upgrade", "trailer", "http2-settings",
 	// Credentials, whatever the grant attaches.
 	"authorization", "proxy-authorization", "cookie", "x-api-key", "api-key",
 	// What a proxy says about the client.

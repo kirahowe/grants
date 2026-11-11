@@ -569,7 +569,11 @@ headers happens first, so a client's `Connection: authorization` can't remove
 the credential.
 
 A request with `Upgrade`, `Trailer`, `X-HTTP-Method-Override`,
-`X-HTTP-Method`, or `X-Method-Override` is refused with `bad_header`.
+`X-HTTP-Method`, or `X-Method-Override` is refused with `bad_header`. One
+`Upgrade` is let through: an offer of `h2c` and nothing else. The JDK's
+HTTP client sends that on every request to a plain `http` URL, to offer
+HTTP/2, and a server may ignore it. The gateway does. It answers in
+HTTP/1.1 and forwards neither `Upgrade` nor `HTTP2-Settings`.
 `Expect: 100-continue` is answered by the gateway after its checks, so a
 refused request gets its error and never a `100`.
 

@@ -244,6 +244,19 @@
         "the next deref works with no restart")
     (is (= 1 (count (tasks-in (:dir @daemon) dir))))))
 
+(deftest a-jdk-client-with-its-own-settings
+  ;; Left alone, java.net.http.HttpClient offers an upgrade to HTTP/2 on
+  ;; every plain http request. The gateway ignores the offer and answers in
+  ;; HTTP/1.1, so an application's own client needs no setting.
+  (in-project [_ (:dir @daemon)]
+    @(grants/grant :llm/claude)
+    (let [response (.send (HttpClient/newHttpClient)
+                          (.build (HttpRequest/newBuilder (URI. (task-url))))
+                          (HttpResponse$BodyHandlers/ofString))]
+      (is (= 200 (.statusCode response)))
+      (is (= HttpClient$Version/HTTP_1_1 (.version response)))
+      (is (str/includes? (.body response) "\"llm/claude\"")))))
+
 (deftest references-are-values
   (is (= (grants/grant :llm/claude) (grants/grant :llm/claude)))
   (is (= (hash (grants/grant :llm/claude)) (hash (grants/grant :llm/claude))))

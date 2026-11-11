@@ -71,11 +71,11 @@ A grant that isn't ready is asked about again on every deref. Once
 `grants init` has run in a terminal, the next deref works, with no restart
 of the process.
 
-The library's own requests to the gateway use HTTP/1.1 and no proxy. An
-application that calls the gateway with the JDK's `java.net.http.HttpClient`
-has to ask for HTTP/1.1 too: by default that client offers an upgrade to
-HTTP/2 on a plain `http` URL, and the gateway refuses a request that
-carries `Upgrade`.
+The library's own requests to the gateway use HTTP/1.1 and no proxy. The
+gateway speaks only HTTP/1.1. The JDK's `java.net.http.HttpClient` offers an
+upgrade to HTTP/2 on every plain `http` URL by default, and the gateway
+ignores the offer and answers in HTTP/1.1, so that client and hato work
+without any setting.
 
 ## A secret the application reads
 

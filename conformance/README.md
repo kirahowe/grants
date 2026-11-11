@@ -53,7 +53,7 @@ endings anywhere under this directory.
 
 ## Requests to the gateway
 
-`gateway/cases.json` holds the rows G1 to G41, O1 to O4, and H1 to H27 of
+`gateway/cases.json` holds the rows G1 to G41, O1 to O4, and H1 to H28 of
 vectors.md. Each case is a request written as raw bytes, so it can carry
 what an HTTP library won't send: a lower-case method, two `Host` headers, a
 raw backslash, a byte above ASCII. The test fails if a row has no case or a

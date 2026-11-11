@@ -109,6 +109,23 @@ var methods = map[string]bool{
 // something other than what the gateway checked.
 var refusedHeaders = []string{"Upgrade", "Trailer", "X-Http-Method-Override", "X-Http-Method", "X-Method-Override"}
 
+// onlyOffersHTTP2 reports whether an Upgrade header asks for nothing but
+// cleartext HTTP/2. The JDK's HTTP client sends that on every request to a
+// plain http URL, as an offer the server may ignore. The gateway ignores
+// it: the header is never forwarded, and the answer is HTTP/1.1.
+func onlyOffersHTTP2(values []string) bool {
+	offered := false
+	for _, v := range values {
+		for _, protocol := range strings.Split(v, ",") {
+			if !strings.EqualFold(strings.TrimSpace(protocol), "h2c") {
+				return false
+			}
+			offered = true
+		}
+	}
+	return offered
+}
+
 // call is one request as it passes through the checks. Fields fill in as
 // the checks learn them, and refusals and the log report what is known.
 type call struct {
@@ -162,7 +179,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, h := range refusedHeaders {
-		_, present := r.Header[h]
+		values, present := r.Header[h]
+		if h == "Upgrade" && onlyOffersHTTP2(values) {
+			continue
+		}
 		// Go's parser moves a Trailer header on a chunked request out of
 		// the header and into r.Trailer.
 		if present || h == "Trailer" && len(r.Trailer) > 0 {

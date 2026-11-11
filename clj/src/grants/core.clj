@@ -154,9 +154,10 @@
 ;;; The gateway
 
 (def ^:private http
-  ;; HTTP/1.1 because the gateway refuses the Upgrade header that an h2c
-  ;; attempt sends. No proxy, whatever the JVM is set to use, because the
-  ;; task's URL holds its token and goes nowhere but the gateway.
+  ;; HTTP/1.1 because that is all the gateway speaks, so offering it HTTP/2
+  ;; on every request would be wasted. No proxy, whatever the JVM is set to
+  ;; use, because the task's URL holds its token and goes nowhere but the
+  ;; gateway.
   (delay (-> (HttpClient/newBuilder)
              (.version HttpClient$Version/HTTP_1_1)
              (.proxy HttpClient$Builder/NO_PROXY)

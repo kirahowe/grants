@@ -199,6 +199,7 @@ segment `g` is a ready grant with host `api.example.com`, the request's
 | H25 | Response with `Set-Cookie`, `Access-Control-Allow-Origin`, and `Grants-Error` | All three removed | | |
 | H26 | A server-sent event stream | Each event flushed as written | | Flushed |
 | H27 | Response `302` with `Location` | Passed back, not followed | | |
+| H28 | `Upgrade: h2c` with `HTTP2-Settings`, as the JDK's client sends on every request | Forward in HTTP/1.1, with neither header | An offer of HTTP/2 that a server may ignore | |
 
 ### Readiness and the provider
 

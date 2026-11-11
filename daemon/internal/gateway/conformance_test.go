@@ -171,7 +171,7 @@ func TestConformanceComplete(t *testing.T) {
 	for i := 1; i <= 4; i++ {
 		want = append(want, "O"+strconv.Itoa(i))
 	}
-	for i := 1; i <= 27; i++ {
+	for i := 1; i <= 28; i++ {
 		want = append(want, "H"+strconv.Itoa(i))
 	}
 	for _, id := range want {

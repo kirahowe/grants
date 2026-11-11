@@ -197,6 +197,11 @@
     {"id": "H27", "line": "GET {P}/v1/models/x HTTP/1.1",
      "respond": {"status": 302, "headers": {"Location": "https://elsewhere.example/next"}},
      "expect": {"status": 302, "upstream": {"method": "GET", "target": "/v1/models/x"},
-                "headers": {"location": "https://elsewhere.example/next"}}}
+                "headers": {"location": "https://elsewhere.example/next"}}},
+    {"id": "H28", "line": "POST {P}/v1/messages HTTP/1.1",
+     "headers": ["Connection: Upgrade, HTTP2-Settings", "Upgrade: h2c", "HTTP2-Settings: AAMAAABkAAQBAAAAAAIAAAAA", "Content-Length: 2"], "body": "{}",
+     "note": "What the JDK's HTTP client sends on a plain http URL unless it's told to use HTTP/1.1.",
+     "expect": {"status": 200, "upstream": {"method": "POST", "target": "/v1/messages", "body": "{}",
+                "absent": ["upgrade", "http2-settings", "connection"]}}}
   ]
 }
