@@ -11,11 +11,13 @@ import (
 
 const version = "0.1.0"
 
-const usage = `grants gives a task short-lived credentials and keeps none on disk.
+const usage = `grants gives each task the secrets its grants.edn lists, and keeps none of
+them in the clear on disk.
 
-  grants init                      Make this project work on this machine
+  grants init [--from file]        Make this project work on this machine. With no grants.edn,
+                                   start one, from the project's .env if it has one
   grants doctor                    Say what works and what doesn't, with the fix for each
-  grants seal <grant>              Put a provider's key on this machine for one grant
+  grants seal <grant>              Put the secret for one grant on this machine
   grants log [-n lines]            Show what the issuer did recently
   grants run [task] -- command     Run a command as a task
   grants version
@@ -88,6 +90,13 @@ func socketPath() (string, error) {
 	return filepath.Join(dir, "control.sock"), nil
 }
 
+// noProject means no grants.edn was found at or above a directory.
+type noProject struct{ start string }
+
+func (e *noProject) Error() string {
+	return fmt.Sprintf("there's no grants.edn in %s or any directory above it. Run grants init there to start one", e.start)
+}
+
 // projectDir finds the nearest directory at or above the working directory
 // that holds a grants.edn.
 func projectDir() (string, error) {
@@ -101,7 +110,7 @@ func projectDir() (string, error) {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", fmt.Errorf("there's no grants.edn in %s or any directory above it", start)
+			return "", &noProject{start}
 		}
 		dir = parent
 	}

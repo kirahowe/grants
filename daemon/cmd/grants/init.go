@@ -21,11 +21,13 @@ const agentLabel = "com.kirahowe.grants"
 
 // initProject is grants init: it does whatever is still missing for the
 // project in the working directory, in order, and says what each step is
-// before it does it. The owner runs it at their own terminal, because it
-// installs things and asks for ids from a provider's console.
+// before it does it. In a directory with no grants.edn, the first step is
+// writing one. The owner runs it at their own terminal, because it installs
+// things and asks for secrets.
 func initProject(args []string) error {
 	flags := flag.NewFlagSet("grants init", flag.ContinueOnError)
 	issuerURL := flags.String("issuer-url", "", "the URL this machine's issuer is known by, if a provider needs one under a real domain. It can't be changed later")
+	from := flags.String("from", "", "when starting a project: the .env file to take its secrets from. Without it, the directory's own .env is used if there is one")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return exitStatus(2)
 	}
@@ -33,11 +35,9 @@ func initProject(args []string) error {
 		return errors.New("init asks questions, so it needs a terminal. Run it yourself, outside any agent session")
 	}
 	in := bufio.NewReader(os.Stdin)
-	dir, err := projectDir()
-	if err != nil {
-		return err
-	}
 
+	// The daemon comes first, so that nothing is asked about a project
+	// whose secrets would then have nowhere to go.
 	conn, err := connect()
 	if errors.Is(err, errNoDaemon) {
 		if err := installAgent(in); err != nil {
@@ -50,6 +50,23 @@ func initProject(args []string) error {
 	}
 	defer conn.Close()
 
+	// A directory with no grants.edn at or above it gets one. What follows
+	// is the same for a project that is new and one that isn't.
+	var fresh *started
+	dir, err := projectDir()
+	var none *noProject
+	switch {
+	case errors.As(err, &none):
+		if fresh, err = startProject(in, os.Stdout, none.start, *from); err != nil {
+			return err
+		}
+		dir = none.start
+	case err != nil:
+		return err
+	case *from != "":
+		return fmt.Errorf("--from is for starting a project, and %s already has a grants.edn. Add the grants to it by hand", dir)
+	}
+
 	var st status
 	if err := conn.call(5*time.Second, &st, "status", "dir", dir); err != nil {
 		return err
@@ -61,11 +78,18 @@ func initProject(args []string) error {
 			}
 		}
 	}
+	if fresh != nil {
+		sealStarted(os.Stdout, conn, dir, fresh)
+	}
 	if err := sealWhatIsLeft(in, conn, dir); err != nil {
 		return err
 	}
 	fmt.Println()
-	return doctor(nil)
+	err = doctor(nil)
+	if fresh != nil {
+		nextSteps(os.Stdout, fresh)
+	}
+	return err
 }
 
 // installAgent registers the daemon with launchd, after showing what that
