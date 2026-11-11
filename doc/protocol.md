@@ -1,8 +1,8 @@
 # Protocol
 
-Status: draft, 2026-11-11. The daemon implements what the first milestone
-needs: the file, the control socket apart from approval and sealing, the
-gateway apart from session ports, sealed values and wrap, and the identity
+Status: draft, 2026-11-11. The daemon implements what the first two
+milestones need: the file, the control socket apart from approval, the
+gateway apart from session ports and wrap, sealed values, and the identity
 token.
 
 The [design](design.md) says what grants does. This document pins down the
@@ -289,7 +289,7 @@ These are sent by the `grants` command.
 | `status`   | Returns the build, the running tasks, and for a directory each grant's readiness               | `doctor` |
 | `log`      | Returns recent log entries                                                                      | `log` |
 
-The messages for the operations the first milestone has:
+The messages for the operations built so far:
 
 ```
 {"id": 2, "op": "issuer"}
@@ -301,24 +301,46 @@ The messages for the operations the first milestone has:
                "service_account_id": "svac_...", "workspace_id": "wrkspc_..."}}
   -> {}
 
-{"id": 4, "op": "test", "dir": "...", "grant": "llm/claude"}
+{"id": 4, "op": "seal", "dir": "...", "grant": "plaid/sandbox",
+ "values": {"client-id": "...", "secret": "..."}}
+  -> {}
+
+{"id": 5, "op": "test", "dir": "...", "grant": "llm/claude"}
   -> {"name": "llm/claude", "ready": true}
   -> {"name": "llm/claude", "ready": false,
       "problem": {"code": "exchange_refused", "message": "..."}}
 
-{"id": 5, "op": "status", "dir": "..."}
+{"id": 6, "op": "status", "dir": "..."}
   -> {"build": "unsigned", "daemon": "0.1.0",
       "tasks": [{"app": "...", "task": "dev", "dir": "...", "since": "2026-11-11T20:14:03Z"}],
       "app": "finance-aggregator",
-      "grants": [{"name": "llm/claude", "ready": true}]}
+      "grants": [{"name": "llm/claude", "ready": true, "provider": "anthropic"},
+                 {"name": "plaid/sandbox", "ready": false,
+                  "problem": {"code": "not_sealed", "message": "..."},
+                  "provider": "http", "host": "sandbox.plaid.com", "bound": "test",
+                  "slots": [{"name": "client-id", "headers": ["PLAID-CLIENT-ID"]},
+                            {"name": "secret", "headers": ["PLAID-SECRET"]}]}]}
 
-{"id": 6, "op": "log", "limit": 200}
+{"id": 7, "op": "log", "limit": 200}
   -> {"entries": [{"time": "...", "level": "INFO", "msg": "task started", ...}]}
 ```
 
 Every operation that concerns one application takes a `dir`, and the daemon
 reads the application's name from the file there, as `declare` does.
 `status` without a `dir` leaves out `app` and `grants`.
+
+`status` says what each grant is as well as whether it's ready: its
+provider, and for a sealed grant its host, its bound, and its slots, each
+with the headers its value goes in. The slots are in the order they first
+appear in `:attach`. The owner's commands use this to ask for the right
+values, so they never read the file themselves.
+
+`seal` takes a value for every slot of the grant, and stores none of them
+unless it accepts them all. A value is 1 to 8192 bytes of printable ASCII
+with no space at either end, so it can't add a line to a request. A grant
+with nothing to seal, a slot left out, and a slot the grant doesn't have are
+each `bad_request`. A grant with `:bound :live` is `unsupported` in the
+unsigned build. The daemon never writes a value to its log.
 
 The first `issuer` request on a machine chooses the issuer's URL: the one in
 `url` if the request has it, and otherwise a name under
@@ -328,7 +350,9 @@ and a request with a different `url` is refused.
 In the unsigned build, `grants approve` prints the differences and asks at
 the terminal. `grants seal` prints what it's about to seal for (the host,
 the header, and the bound), reads each value from the terminal without echo,
-and sends it in the request. In the signed build both happen in the issuer's
+and sends it in the request. When its input isn't a terminal it reads the
+values from there instead: all of it for a grant with one slot, and one line
+for each slot otherwise. In the signed build both happen in the issuer's
 own window: the requests carry no values, and the reply comes after the
 owner has acted there.
 
@@ -627,20 +651,38 @@ A sealed value is stored with a record of what it was sealed for:
 {"v": 1, "app": "finance-aggregator", "grant": "plaid/sandbox",
  "slot": "secret", "host": "sandbox.plaid.com", "bound": "test",
  "attach": [["PLAID-SECRET", {"slot": "secret"}]],
- "key": "<id of the enclave key>", "sealed": "<ciphertext>"}
+ "key": "<id of the sealing key>", "sealed": "<ciphertext>"}
 ```
 
 `attach` lists every header the slot appears in, with its template, written
-as in the canonical form. Every
-field but the ciphertext is authenticated along with it, so a record can't
-be edited to say something else. The value is encrypted to the issuer's
-sealing key: an ephemeral P-256 key agreement with the enclave key, a key
-derived with HKDF-SHA-256, and AES-256-GCM.
+as in the canonical form and ordered by the headers' names.
+
+The value is encrypted to the issuer's sealing key with HPKE (RFC 9180):
+the key agreement is over P-256 with HKDF-SHA-256, the key schedule uses
+HKDF-SHA-256, and the cipher is AES-256-GCM. `sealed` is what HPKE's
+single-shot seal returns, the sender's ephemeral public key followed by the
+ciphertext, in unpadded base64url. Sealing needs only the public half of
+the sealing key. Opening needs the key itself, which is in the enclave.
+
+Every other field of the record is HPKE's `info`: the text `grants seal v1`,
+then the application, the grant, the slot, the host, the bound, `attach` as
+stored, and `key`, each with its length before it as four bytes. So a
+record can't be edited to say something else. An edited record doesn't
+open.
+
+`key` is the unpadded base64url SHA-256 of the sealing key's public point.
+A record sealed to a key this machine doesn't have, a record that can't be
+read, and a record that doesn't open are all `not_sealed`.
 
 Before the gateway uses a value, it compares the record with the approved
 file. If the host, the bound, or any header and template the slot appears in
 has changed, the grant isn't ready, with `binding_mismatch`, and the owner
-seals the value again.
+seals the value again. The message says which of them changed.
+
+The record is read and compared for every request, so a value that is sealed
+again, or a record that is removed, takes effect at the next one. The value
+itself is opened once for a task. The issuer keeps the headers built from it
+in memory until the task ends or the value is sealed again.
 
 To the provider the gateway speaks HTTP/1.1 over TLS on port 443, with normal
 certificate checks and no way to turn them off. It ignores proxy settings in
@@ -749,7 +791,7 @@ Everything is under `~/Library/Application Support/grants/`, mode 0700.
 | Path | Holds |
 | --- | --- |
 | `control.sock` | The control socket, created by launchd |
-| `keys/` | The stored forms of the enclave keys. They only work on this machine |
+| `keys/` | The stored forms of the enclave keys, `signing` and `sealing`. They only work on this machine |
 | `sealed/<app>/<segment>.<slot>.json` | One sealed record each |
 | `state.json` | The issuer's URL, each application's approved hash and canonical form, and each grant's provider ids |
 | `log.jsonl` | One JSON object per line. Rotated at 10 MiB, with one old file kept |
