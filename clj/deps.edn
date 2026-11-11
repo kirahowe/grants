@@ -1,0 +1,11 @@
+{:paths ["src"]
+
+ :deps {org.clojure/clojure {:mvn/version "1.12.4"}
+        org.clojure/data.json {:mvn/version "2.5.1"}}
+
+ :aliases
+ ;;; The tests build the daemon with `go build` and run it, so Go has to be
+ ;;; on the PATH.
+ {:test {:extra-paths ["test"]
+         :extra-deps {com.kirahowe/volley {:mvn/version "0.1.0-alpha.1"}}
+         :main-opts ["-m" "volley.main"]}}}
