@@ -7,7 +7,9 @@ This check answers the question in about half an hour, with a throwaway
 software key and no code from the project.
 
 It was run on 2026-11-11 against a one-person organization, and it works.
-`result-2026-11-11.txt` is the output, with the ids and tokens cut out.
+`result-2026-11-11.txt` is the output, with the ids and tokens cut out. A
+second run the same evening spent past a workspace's limit to see it
+enforced, and `result-2026-11-11-spend-limit.txt` is that one's output.
 
 - `local-steps.sh` makes the key, the key set, and a signed token, and
   verifies the signature.
@@ -25,7 +27,7 @@ It was run on 2026-11-11 against a one-person organization, and it works.
 | 6 | 200, and the response named the test workspace. No beta header was needed |
 | 7 | The scope covers Models, token counting, and Message Batches. Creating a batch, reading it, listing, fetching its result, and cancelling one all answered 200. Files answered 403 |
 | 8 | Each case answered 401 |
-| 9 | The usage report counted step 6's request in the test workspace: 12 input tokens and 4 output, on `claude-haiku-5-5`. It took 30 minutes to appear. Nothing was spent up to the limit, so the run didn't see a limit refuse a request |
+| 9 | The usage report counted step 6's request in the test workspace: 12 input tokens and 4 output, on `claude-haiku-5-5`. It took 30 minutes to appear. A second run spent past a limit and was refused: see "The spend limit, tested" |
 | 10 | Each archive answered 200. Archiving doesn't cut off at once: see below |
 
 The run also tried some things the steps don't ask for.
@@ -55,6 +57,36 @@ The run also tried some things the steps don't ask for.
   minutes later, with its rule, issuer, and service account all archived.
 - Archiving frees a name. After step 10, a second service account could be
   created as `grants-spike`, so the steps can be run again as written.
+
+## The spend limit, tested
+
+The main run counted usage and stopped there. Half an hour later the owner
+made a new workspace with a spend limit of $1, and a second run spent past
+it with exchanged credentials. `result-2026-11-11-spend-limit.txt` is its
+output.
+
+- Six requests to `claude-opus-5-5`, each with 49,932 input tokens, went
+  through in six seconds. At list price that is $1.20, and the Console
+  later showed $1.20 billed.
+- The limit took hold between 63 and 84 seconds after the spend crossed
+  it. A small request 63 seconds after was still accepted.
+- The refusal is a 400 of type `invalid_request_error`, with the message
+  "You have reached your specified workspace API usage limits. You will
+  regain access on 2026-12-01 at 00:00 UTC." It carries the header
+  `x-should-retry: false`.
+- It covers messages to Haiku and to Opus, creating a batch, and token
+  counting, which is free. The model list still answers 200, and so does
+  the exchange: a new credential is issued and then refused.
+
+So a workspace's spend limit holds for these credentials, a minute or so
+late. Nothing else stopped a request in that time, so a task can overshoot
+by whatever the rate limits let it spend. This organization's limit for
+`claude-opus-5-5` is 2,000,000 input tokens a minute, which is $8 a minute
+at list price before any output. The documentation says a workspace can
+be given lower rate limits in the Console. That wasn't tried.
+
+The limit is checked sooner than usage is reported. The same requests
+weren't in the usage report when the refusals began.
 
 ## How it was run
 
@@ -245,6 +277,46 @@ It prints a row for each workspace and model with usage in the last hour.
 The report runs behind: on 2026-11-11 the request showed up 30 minutes
 after it was made.
 
+### Spending past the limit
+
+This needs a workspace whose limit you're willing to spend, and it leaves
+the workspace refusing requests until the month ends. Raising the limit
+may restore it, which wasn't tried. With a limit of $1, six of these
+requests cross it.
+
+```bash
+python3 - $WORK <<'PY'
+import json, random, sys
+random.seed(7)
+words = "ledger window copper thistle marble anchor violet timber harbor candle meadow falcon pepper granite ribbon orchard lantern saddle walnut ember".split()
+prompt = " ".join(random.choice(words) for _ in range(19200)) + "\n\nIgnore the words above. Reply with the single word ok."
+json.dump({"model": "claude-opus-5-5", "max_tokens": 32, "output_config": {"effort": "low"},
+           "messages": [{"role": "user", "content": prompt}]}, open(sys.argv[1] + "/big.json", "w"))
+PY
+for i in 1 2 3 4 5 6; do
+  curl -sS $API/v1/messages "${TH[@]}" --data @$WORK/big.json | jq -c '{usage, error}'
+done
+```
+
+Each request is 49,932 input tokens, about 20 cents on `claude-opus-5-5`.
+Then watch for the refusal with a small request every 20 seconds, each on a
+new credential:
+
+```bash
+while :; do
+  exchange "$(mint)" > $WORK/exchange.txt; TOK=$(sed -n '/^{/p' $WORK/exchange.txt | jq -r .access_token)
+  echo "$(date -u +%T) $(curl -sS -o $WORK/p.json -w '%{http_code}' $API/v1/messages -H "authorization: Bearer $TOK" \
+    -H "anthropic-version: $AV" -H 'content-type: application/json' -d "{\"max_tokens\":16,$MSG}") $(head -c 200 $WORK/p.json)"
+  sleep 20
+done
+```
+
+Expect a 200 at first and a 400 within two minutes. These are the
+requests from the 2026-11-11 run, rewritten to use this page's variables.
+In this form they have only been checked for syntax.
+
+**The premise fails if** the small requests keep answering 200.
+
 ## 10. Clean up (admin)
 
 ```bash
@@ -267,4 +339,4 @@ Archive the rule first. Then archive the workspace in the Console.
 | 6 | 403 | The scope doesn't cover inference |
 | 7 | 403 on batches | Evaluation runs need a wider rule or a capped key |
 | 8 | A 200 that should be a 401 | Rules don't bind the subject, or a token can be reused |
-| 9 | The request isn't counted in the workspace | The spend limit can't be relied on, and request budgets move up the plan |
+| 9 | The request isn't counted in the workspace, or requests are still accepted after the limit is spent | The spend limit can't be relied on, and request budgets move up the plan |

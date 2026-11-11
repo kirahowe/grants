@@ -1,0 +1,53 @@
+Output of the spend limit test on the evening of 2026-11-11, half an hour
+after the main run ended. Times are UTC, so they read 2026-11-12. Request ids
+are cut.
+
+The owner made a new grants-spike workspace with a spend limit of $1. The run
+made a new throwaway key and registered a service account, an issuer, and a
+rule in that workspace, as in steps 1 to 4. Each of the four requests
+answered 200, under the names the main run had used and archived.
+wrkspc_TEST is the new workspace.
+
+A "big request" is a message to claude-opus-5-5 with a prompt of 19,200
+filler words, max_tokens 32, and low effort. The dollar figures are estimates
+at list price: $4 for a million input tokens and $20 for a million output.
+
+--- spending past the limit, with one exchanged credential
+00:57:21 big request 1 -> 200 input=49932 output=4 cache_read=0 stop=end_turn cumulative: input=49932 output=4 est=$0.200 at $4/$20 per MTok
+00:57:22 big request 2 -> 200 input=49932 output=4 cache_read=0 stop=end_turn cumulative: input=99864 output=8 est=$0.400 at $4/$20 per MTok
+00:57:24 big request 3 -> 200 input=49932 output=4 cache_read=0 stop=end_turn cumulative: input=149796 output=12 est=$0.599 at $4/$20 per MTok
+00:57:25 big request 4 -> 200 input=49932 output=4 cache_read=0 stop=end_turn cumulative: input=199728 output=16 est=$0.799 at $4/$20 per MTok
+00:57:26 big request 5 -> 200 input=49932 output=4 cache_read=0 stop=end_turn cumulative: input=249660 output=20 est=$0.999 at $4/$20 per MTok
+00:57:27 big request 6 -> 200 input=49932 output=4 cache_read=0 stop=end_turn cumulative: input=299592 output=24 est=$1.199 at $4/$20 per MTok
+
+--- then a new exchange and a 16-token message to claude-haiku-5-5, every 20 seconds
+Only a change of answer was logged. Polls 2 and 3 answered as poll 1 did, at
+about 00:58:09 and 00:58:30 by the interval.
+00:57:48 poll 1: exchange=200 haiku_message=200
+00:58:51 poll 4: exchange=200 haiku_message=400 {"type":"error","error":{"type":"invalid_request_error","message":"You have reached your specified workspace API usage limits. You will regain access on 2026-12-01 at 00:00 UTC."},"request_id":"req_..."}
+
+--- at the first refusal, other endpoints with the same credential
+00:58:52   opus message -> 400 {"type":"error","error":{"type":"invalid_request_error","message":"You have reached your specified workspace API usage limits. You will regain access on 2026-12-01 at 00:00 UTC."},"request_id":"req_..."}
+00:58:52   count_tokens -> 400 {"type":"error","error":{"type":"invalid_request_error","message":"You have reached your specified workspace API usage limits. You will regain access on 2026-12-01 at 00:00 UTC."},"request_id":"req_..."}
+00:58:52   models list  -> 200 {"data":[{"type":"model","id":"claude-fable-5-2","display_na
+00:58:52   batch create -> 400 {"type":"error","error":{"type":"invalid_request_error","message":"You have reached your specified workspace API usage limits. You will regain access on 2026-12-01 at 00:00 UTC."},"request_id":"req_..."}
+00:58:52   the exchange that preceded it -> {"expires_in":599,"next_challenge":"","next_challenge_expires_in":0,"scope":"workspace:inference","token_type":"Bearer","workspace_id":"wrkspc_TEST"}
+
+--- a minute later, with a credential from another exchange
+00:59:47 haiku message -> 400 You have reached your specified workspace API usage limits. You will regain access on 2026-12-01 at 00:00 UTC.
+The refusal's status line and two of its headers:
+HTTP/2 400
+x-should-retry: false
+anthropic-workspace-id: wrkspc_TEST
+
+--- the usage report at 01:02:00, by workspace and model, in one-minute buckets
+{"t":"2026-11-12T00:17:00Z","r":[{"ws":"first test workspace","model":"claude-haiku-5-5","in":12,"out":4}]}
+{"t":"2026-11-12T00:19:00Z","r":[{"ws":"first test workspace","model":"claude-haiku-5-5","in":12,"out":4}]}
+Both rows are from the main run: step 6's request, and the batch from step 7.
+The big requests of 00:57 weren't in the report yet, three minutes after the
+refusals began. Later the owner read the Console, which showed $1.20 billed.
+
+--- clean up
+00:59:48 archive federation_rules -> 200 archived_at=2026-11-12T00:59:48.529815Z
+00:59:49 archive federation_issuers -> 200 archived_at=2026-11-12T00:59:48.964893Z
+00:59:49 archive service_accounts -> 200 archived_at=2026-11-12T00:59:49.315013Z
