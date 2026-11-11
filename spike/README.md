@@ -6,7 +6,7 @@ product code.
 
 | Directory | Question | State |
 | --- | --- | --- |
-| [anthropic-federation](anthropic-federation/) | Will Anthropic exchange a token signed by a key on this laptop, in a one-person organization? | The local steps pass. The rest needs the owner's admin login and hasn't been run |
+| [anthropic-federation](anthropic-federation/) | Will Anthropic exchange a token signed by a key on this laptop, in a one-person organization? | Run on 2026-11-11. It will. The output is kept |
 | [touchid](touchid/) | What does a fingerprint key allow, and what does its prompt show? | Not run. It prompts, so the owner runs it |
 | [enclave-go-swift](enclave-go-swift/) | Can a Go binary use the Secure Enclave through CryptoKit? | Built and run once on 2026-11-11, during the review |
 | [sandbox-proxy-port](sandbox-proxy-port/) | Can the gateway be the sandbox's proxy? | Run on 2026-11-11. It can. The output is kept |

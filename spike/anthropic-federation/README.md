@@ -6,16 +6,62 @@ one-person Console organization can't do that, the design has no first step.
 This check answers the question in about half an hour, with a throwaway
 software key and no code from the project.
 
-Run it in your own terminal, outside any agent session. Steps marked
-**admin** need your Console login.
+It was run on 2026-11-11 against a one-person organization, and it works.
+`result-2026-11-11.txt` is the output, with the ids and tokens cut out.
 
 - `local-steps.sh` makes the key, the key set, and a signed token, and
-  verifies the signature. It passes here (run on 2026-11-11).
+  verifies the signature.
 - `wif.bb` builds and checks tokens. OpenSSL does the cryptography and
   Babashka does the JSON and encoding.
 
-Everything from step 2 on has never been run. The request bodies were built
-and checked for shape only.
+## What the run showed
+
+| Step | Result |
+| --- | --- |
+| 2 | The sole owner made the workspace and set its spend limit in the Console. The API doesn't report a workspace's limit, so the run didn't read it back |
+| 3 | The login was granted `org:admin`, and the list answered 200 |
+| 4 | Each request answered 200. The issuer's URL was `https://issuer.grants.invalid/spike`, so it doesn't have to look like a public address |
+| 5 | 200, with the scope `workspace:inference` and an `expires_in` of 598 |
+| 6 | 200, and the response named the test workspace. No beta header was needed |
+| 7 | The scope covers Models, token counting, and Message Batches. Creating a batch, reading it, listing, fetching its result, and cancelling one all answered 200. Files answered 403 |
+| 8 | Each case answered 401 |
+| 9 | The usage report counted step 6's request in the test workspace: 12 input tokens and 4 output, on `claude-haiku-5-5`. It took 30 minutes to appear. Nothing was spent up to the limit, so the run didn't see a limit refuse a request |
+| 10 | Each archive answered 200. Archiving doesn't cut off at once: see below |
+
+The run also tried some things the steps don't ask for.
+
+- A token signed by a different key under the same key id was refused, and
+  so was one with the wrong audience.
+- The lifetime limit is exact. Under an issuer limit of 600 seconds, a
+  token that claimed 600 was accepted and one that claimed 601 was refused.
+- A credential lasts at most twice what is left of the identity token's
+  life, and no longer than the rule allows. Tokens with 60, 120, and 300
+  seconds left got credentials for 118, 239, and 598 seconds.
+- The exchange answers 400 without the rule's id or the organization's, and
+  names the missing field. It answered 200 without the service account's
+  id, which the reference lists as required, and without the workspace's.
+- A rule can't mint a credential for a workspace it isn't enabled in. Every
+  service account is an implicit member of the Default Workspace, which
+  can't have a spend limit, and an exchange that asked for that workspace
+  was refused. Sending its id in an `anthropic-workspace-id` header changed
+  nothing: the response still named the test workspace.
+- A refusal for scope is a 403 that names the scopes that would do. The
+  admin endpoints answer the inference credential with a 404.
+- Archiving a rule stops new exchanges after a delay. One was still
+  accepted 27 seconds after the archive, and the next try, at 47 seconds,
+  was refused.
+- Archiving doesn't revoke a credential that's already out. One issued a
+  second before the rule was archived kept working until it expired ten
+  minutes later, with its rule, issuer, and service account all archived.
+- Archiving frees a name. After step 10, a second service account could be
+  created as `grants-spike`, so the steps can be run again as written.
+
+## How it was run
+
+Steps marked **admin** need your Console login. On 2026-11-11 the owner did
+step 2 and the login in step 3, and an agent session ran the rest. That
+puts an admin token within the agent's reach until step 10 logs out, so run
+the steps in your own terminal if you'd rather it had none.
 
 ## 0. Before you start
 
@@ -144,17 +190,26 @@ finance-aggregator's evaluations use the batch endpoints, and the scope's
 documentation doesn't list them.
 
 ```bash
-for spec in "GET /v1/models" "POST /v1/messages/count_tokens" "POST /v1/messages/batches"; do
-  set -- $spec
-  code=$(curl -s -o /tmp/p.json -w '%{http_code}' -X $1 $API$2 -H "authorization: Bearer $TOK" -H "anthropic-version: $AV" -H 'content-type: application/json' \
-    -d '{"model":"'$MODEL'","messages":[{"role":"user","content":"."}],"requests":[]}')
-  echo "$spec -> $code $(head -c 120 /tmp/p.json)"
-done
+TH=(-H "authorization: Bearer $TOK" -H "anthropic-version: $AV" -H 'content-type: application/json')
+MSG='"model":"'$MODEL'","messages":[{"role":"user","content":"Say ok"}]'
+probe() { echo "$1 $2 -> $(curl -s -o $WORK/p.json -w '%{http_code}' -X $1 $API$2 "${TH[@]}" ${3:+-d} ${3:+"$3"}) $(head -c 120 $WORK/p.json)"; }
+probe GET  /v1/models
+probe POST /v1/messages/count_tokens "{$MSG}"
+probe GET  /v1/files
+probe POST /v1/messages/batches "{\"requests\":[{\"custom_id\":\"spike-1\",\"params\":{\"max_tokens\":16,$MSG}}]}"
+BATCH=$(jq -r .id $WORK/p.json)
 ```
 
-A 400 on batches means the scope let the request through and the body was
-wrong. A 403 means the scope excludes batches. Either answer settles open
-question 4 in the design.
+The batch is a real one with a single request, and costs a fraction of a
+cent. A 200 means the scope covers batches, and a 403 means it doesn't. An
+empty batch can't answer the question, because its 400 says only that the
+body was wrong. The Files request is outside the scope and shows what that
+refusal looks like.
+
+The batch ends within a few minutes. Then
+`probe GET /v1/messages/batches/$BATCH/results` prints its result. `TOK`
+may have expired by then, so repeat the last two lines of step 5 and the
+`TH=` line first.
 
 ## 8. What should be refused
 
@@ -175,6 +230,20 @@ Look at the test workspace's usage in the Console. The request from step 6
 should be counted there. The documentation doesn't say that a workspace's
 spend limit applies to credentials from an exchange, and the design relies on
 it, so note what you see.
+
+The usage report gives the same answer from the terminal, with the admin
+token:
+
+```bash
+curl -sS -G $API/v1/organizations/usage_report/messages "${H[@]}" \
+  --data-urlencode "starting_at=$(date -u -v-1H +%Y-%m-%dT%H:%M:00Z)" --data-urlencode "bucket_width=1m" \
+  --data-urlencode "group_by[]=workspace_id" --data-urlencode "group_by[]=model" \
+  | jq -c '.data[].results[]'
+```
+
+It prints a row for each workspace and model with usage in the last hour.
+The report runs behind: on 2026-11-11 the request showed up 30 minutes
+after it was made.
 
 ## 10. Clean up (admin)
 

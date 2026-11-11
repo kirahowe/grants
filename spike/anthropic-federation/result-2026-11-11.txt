@@ -1,0 +1,122 @@
+Output of the run on the evening of 2026-11-11, against a one-person Console
+organization. Times are UTC, so they read 2026-11-12. Ids, request ids, key
+coordinates, and tokens are cut, and long responses are shortened with "...".
+wrkspc_TEST is the test workspace and wrkspc_DEFAULT the Default Workspace.
+ant 2.9.0, anthropic-version 2026-10-21.
+
+--- step 1: local-steps.sh
+key: ASN1 OID: prime256v1 NIST CURVE: P-256
+jwks ok, kid=spike-20261111-a
+signature OK
+{"alg":"ES256","kid":"spike-20261111-a","iss":"https://issuer.grants.invalid/spike","sub":"spike-app:agent","aud":"https://api.anthropic.com","life":300,"jti":true}
+
+--- step 3: the admin login, and GET /v1/organizations/service_accounts
+scope: org:admin
+HTTP 200, a list holding the one service account that predates the run
+
+--- step 4: service account, workspace membership, issuer, rule
+POST /v1/organizations/service_accounts -> HTTP 200
+{"type":"service_account","id":"svac_...","name":"grants-spike","description":null,"archived_at":null,...,"organization_role":"developer","created_at":"2026-11-12T00:17:29.526605Z",...}
+POST /v1/organizations/service_accounts/svac_.../workspaces -> HTTP 200
+{"type":"service_account_workspace_member","service_account_id":"svac_...","workspace_id":"wrkspc_TEST","workspace_role":"workspace_developer",...,"implicit":null}
+POST /v1/organizations/federation_issuers -> HTTP 200
+{"type":"federation_issuer","id":"fdis_...","name":"grants-spike-a","issuer_url":"https://issuer.grants.invalid/spike","jwks":{"type":"inline","keys":[{"y":"...","kty":"EC","use":"sig","x":"...","alg":"ES256","kid":"spike-20261111-a","crv":"P-256"}]},"check_jti":true,"max_jwt_lifetime_seconds":600,"jwks_polling_disabled_at":null,"poll_status":null,"archived_at":null,...}
+POST /v1/organizations/federation_rules -> HTTP 200
+{"type":"federation_rule","id":"fdrl_...","name":"grants-spike-inference","description":null,"issuer_id":"fdis_...","issuer_name":null,"match":{"subject_prefix":"spike-app:*","audience":"https://api.anthropic.com","claims":null,"condition":null},"attributes":null,"target":{"type":"service_account","service_account_id":"svac_...","service_account_name":null},"workspace_id":"wrkspc_TEST","workspace_ids":["wrkspc_TEST"],"applies_to_all_workspaces":false,"oauth_scope":"workspace:inference","token_lifetime_seconds":600,"archived_at":null,...}
+
+The service account's workspaces, listed afterwards:
+{"workspace_id":"wrkspc_DEFAULT","workspace_role":"workspace_user","implicit":true}
+{"workspace_id":"wrkspc_TEST","workspace_role":"workspace_developer","implicit":null}
+
+--- step 5: the exchange
+HTTP/2 200
+{"access_token":"sk-ant-oat01...","expires_in":598,"next_challenge":"","next_challenge_expires_in":0,"scope":"workspace:inference","token_type":"Bearer","workspace_id":"wrkspc_TEST"}
+date: Thu, 12 Nov 2026 00:17:39 GMT
+
+--- step 6: POST /v1/messages, with no anthropic-beta header
+HTTP/2 200
+anthropic-organization-id: ...
+anthropic-workspace-id: wrkspc_TEST
+{"model":"claude-haiku-5-5","id":"msg_...","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],...,"stop_reason":"end_turn",...,"usage":{"input_tokens":12,...,"output_tokens":4,...,"service_tier":"standard","inference_geo":"global","speed":"standard"},...}
+
+--- step 7 as first written, with one body sent to all three
+GET /v1/models -> 200 {"data":[{"type":"model","id":"claude-fable-5-2",...
+POST /v1/messages/count_tokens -> 400 {"type":"error","error":{"type":"invalid_request_error","message":"requests: Extra inputs are not permitted"},...}
+POST /v1/messages/batches -> 400 {"type":"error","error":{"type":"invalid_request_error","message":"requests: List should have at least 1 item after validation, not 0"},...}
+
+--- step 7 with a body for each
+POST /v1/messages/count_tokens -> 200 {"input_tokens":9}
+GET /v1/files -> 403 {"type":"error","error":{"type":"permission_error","message":"OAuth token does not meet scope requirement any_of(org:file_upload, user:developer, user:file_upload, user:managed_agents, workspace:developer)"},...}
+GET /v1/messages/batches?limit=1 -> 200 {"data":[],"has_more":false,"first_id":null,"last_id":null}
+POST /v1/messages/batches, one request -> 200 {"id":"msgbatch_...","processing_status":"in_progress","request_counts":{"processing":1,"succeeded":0,"errored":0,"canceled":0,"expired":0},"expires_at":"2026-11-13T00:18:13.251201+00:00",...}
+GET /v1/messages/batches/msgbatch_... -> 200 {"processing_status":"in_progress",...}
+
+Three minutes later, with a credential from a later exchange:
+GET /v1/messages/batches/msgbatch_... -> 200 {"processing_status":"ended","request_counts":{"processing":0,"succeeded":1,"errored":0,"canceled":0,"expired":0}}
+GET /v1/messages/batches/msgbatch_.../results -> 200 {"custom_id":"spike-1","type":"succeeded","text":"ok","usage":{"input_tokens":12,"output_tokens":4,"service_tier":"batch"}}
+
+The step as it reads now, run in zsh. Its batch was then cancelled:
+GET /v1/models -> 200 {"data":[{"type":"model","id":"claude-fable-5-2",...
+POST /v1/messages/count_tokens -> 200 {"input_tokens":12}
+GET /v1/files -> 403 {"type":"error","error":{"type":"permission_error","message":"OAuth token does not meet scope requirement any_of(org:fil...
+POST /v1/messages/batches -> 200 {"id":"msgbatch_...","type":"message_batch","processing_status":"in_progress",...
+POST /v1/messages/batches/msgbatch_.../cancel -> 200 {"processing_status":"canceling","request_counts":{"processing":1,"succeeded":0,"errored":0,"canceled":0,"expired":0}}
+
+The inference credential against an admin endpoint:
+GET /v1/organizations/service_accounts -> 404 {"type":"error","error":{"type":"not_found_error","message":"Not found"},...}
+
+--- step 8: what should be refused
+first use:           HTTP/2 200
+second use:          HTTP/2 401
+wrong subject:       HTTP/2 401
+7200s lifetime:      HTTP/2 401
+wrong issuer:        HTTP/2 401
+
+Beyond the step:
+601s lifetime:       HTTP/2 401
+600s lifetime:       HTTP/2 200
+other key, same kid: HTTP/2 401
+wrong audience:      HTTP/2 401
+
+How long the credential lasts, by the identity token's lifetime:
+{"assertion_ttl":"60","expires_in":118,"scope":"workspace:inference"}
+{"assertion_ttl":"120","expires_in":239,"scope":"workspace:inference"}
+
+Which ids the exchange needs:
+the token alone -> HTTP/2 400 {"error":{"message":"federation_rule_id is required","reason":"","type":"invalid_request_error"},...}
+no service account id -> HTTP/2 200 {"access_token":"sk-ant-oat01...","expires_in":598,...,"scope":"workspace:inference","token_type":"Bearer","workspace_id":"wrkspc_TEST"}
+no organization id -> HTTP/2 400 {"error":{"message":"organization_id is required","reason":"","type":"invalid_request_error"},...}
+no workspace id -> HTTP/2 200 {"access_token":"sk-ant-oat01...","expires_in":598,...,"scope":"workspace:inference","token_type":"Bearer","workspace_id":"wrkspc_TEST"}
+
+Asking for a workspace the rule isn't enabled in:
+workspace_id wrkspc_DEFAULT -> HTTP/2 401 {"type":"error","error":{"type":"authentication_error","message":"Authentication failed"},...}
+workspace_id "default" -> HTTP/2 401 {"type":"error","error":{"type":"authentication_error","message":"Authentication failed"},...}
+POST /v1/messages/count_tokens with the header anthropic-workspace-id: wrkspc_DEFAULT -> 200 {"input_tokens":9}
+  and the response header was anthropic-workspace-id: wrkspc_TEST
+
+--- step 9: the usage report, by workspace and model, in one-minute buckets
+Asked once a minute from 00:18. Nothing for the whole organization until
+00:47:53, then:
+{"t":"2026-11-12T00:17:00Z","r":[{"ws":"wrkspc_TEST","model":"claude-haiku-5-5","in":12,"out":4}]}
+
+--- step 10: clean up
+A credential was issued at 00:22:33 with an expires_in of 598, then:
+POST /v1/organizations/federation_rules/fdrl_.../archive -> 200 {"archived_at":"2026-11-12T00:22:34.028987Z"}
+POST /v1/organizations/federation_issuers/fdis_.../archive -> 200 {"archived_at":"2026-11-12T00:22:34.805933Z"}
+POST /v1/organizations/service_accounts/svac_.../archive -> 200 {"archived_at":"2026-11-12T00:22:35.174510Z"}
+
+Straight after the rule's archive, before the other two:
+a new exchange -> HTTP/2 200
+After all three, the credential from 00:22:33 against count_tokens:
+old_token=200
+At 00:22:47:
+exchange=200 old_token=200
+
+Then both every 20 seconds, with a line for each change of answer:
+00:23:01 exchange=200 old_token=200
+00:23:21 exchange=401 old_token=200
+00:32:31 exchange=401 old_token=401
+
+Whether archiving frees a name:
+POST /v1/organizations/service_accounts, name grants-spike again -> HTTP 200
+POST /v1/organizations/service_accounts/svac_.../archive -> 200
