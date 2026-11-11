@@ -15,6 +15,7 @@ const usage = `grants gives a task short-lived credentials and keeps none on dis
 
   grants init                      Make this project work on this machine
   grants doctor                    Say what works and what doesn't, with the fix for each
+  grants seal <grant>              Put a provider's key on this machine for one grant
   grants log [-n lines]            Show what the issuer did recently
   grants run [task] -- command     Run a command as a task
   grants version
@@ -36,6 +37,8 @@ func main() {
 		err = runCommand(args)
 	case "doctor":
 		err = doctor(args)
+	case "seal":
+		err = sealCommand(args)
 	case "log":
 		err = showLog(args)
 	case "init":

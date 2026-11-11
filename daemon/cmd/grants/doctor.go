@@ -18,6 +18,16 @@ type grantStatus struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
 	} `json:"problem"`
+	Provider string `json:"provider"`
+	Host     string `json:"host"`  // an :http grant's host
+	Bound    string `json:"bound"` // an :http grant's bound
+	Slots    []slot `json:"slots"` // the values to seal, in the order to ask for them
+}
+
+// slot is one value a grant takes, and the headers it goes in.
+type slot struct {
+	Name    string   `json:"name"`
+	Headers []string `json:"headers"`
 }
 
 type status struct {
@@ -67,12 +77,10 @@ func doctor(args []string) error {
 				return err
 			}
 		}
-		if g.Ready {
-			fmt.Printf("  ok    :%s\n", g.Name)
-			continue
+		if !g.Ready {
+			failed++
 		}
-		failed++
-		fmt.Printf("  FAIL  :%s  %s\n        %s\n", g.Name, g.Problem.Code, g.Problem.Message)
+		printGrant(g)
 	}
 	if len(st.Tasks) > 0 {
 		fmt.Println("running tasks")
@@ -84,6 +92,20 @@ func doctor(args []string) error {
 		return exitStatus(1)
 	}
 	return nil
+}
+
+// printGrant is one grant's line in a report: ok, or what is wrong and what
+// to do.
+func printGrant(g grantStatus) {
+	if g.Ready {
+		fmt.Printf("  ok    :%s\n", g.Name)
+		return
+	}
+	if g.Problem == nil {
+		fmt.Printf("  FAIL  :%s\n", g.Name)
+		return
+	}
+	fmt.Printf("  FAIL  :%s  %s\n        %s\n", g.Name, g.Problem.Code, g.Problem.Message)
 }
 
 // showLog prints the issuer's recent log entries, oldest first.

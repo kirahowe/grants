@@ -61,6 +61,9 @@ func initProject(args []string) error {
 			}
 		}
 	}
+	if err := sealWhatIsLeft(in, conn, dir); err != nil {
+		return err
+	}
 	fmt.Println()
 	return doctor(nil)
 }

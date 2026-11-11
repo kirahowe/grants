@@ -51,7 +51,9 @@ type machine struct {
 	port    string
 }
 
-func newMachine(t *testing.T) *machine {
+func newMachine(t *testing.T) *machine { return newMachineWith(t, projectFile) }
+
+func newMachineWith(t *testing.T, file string) *machine {
 	t.Helper()
 	// Short, because a Unix socket's path is limited to about 100 bytes.
 	dir, err := os.MkdirTemp("", "gm")
@@ -64,7 +66,7 @@ func newMachine(t *testing.T) *machine {
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(m.project, "grants.edn"), []byte(projectFile), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(m.project, "grants.edn"), []byte(file), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	m.start("0")
@@ -115,8 +117,16 @@ func stop(cmd *exec.Cmd) {
 // output and exit status.
 func (m *machine) grants(in string, args ...string) (string, int) {
 	m.t.Helper()
+	return m.grantsStdin(in, "", args...)
+}
+
+// grantsStdin is grants with standard input, which is a pipe, so the
+// command sees no terminal.
+func (m *machine) grantsStdin(in, stdin string, args ...string) (string, int) {
+	m.t.Helper()
 	cmd := exec.Command(binary, args...)
 	cmd.Dir = filepath.Join(m.project, in)
+	cmd.Stdin = strings.NewReader(stdin)
 	cmd.Env = append(os.Environ(), "GRANTS_DIR="+m.dir)
 	out, err := cmd.CombinedOutput()
 	if exit, ok := err.(*exec.ExitError); ok {
@@ -232,9 +242,9 @@ func TestDoctorAndLog(t *testing.T) {
 }
 
 func TestNoDaemon(t *testing.T) {
-	m := newMachine(t)
+	m := newMachineWith(t, sealProjectFile)
 	stop(m.daemon)
-	for _, args := range [][]string{{"doctor"}, {"log"}, {"run", "--", "true"}} {
+	for _, args := range [][]string{{"doctor"}, {"log"}, {"run", "--", "true"}, {"seal", ":mail"}} {
 		out, code := m.grants("", args...)
 		if code != 1 || !strings.Contains(out, "isn't running") || !strings.Contains(out, "grants init") {
 			t.Errorf("grants %v with no daemon: status %d\n%s", args, code, out)
@@ -362,5 +372,135 @@ func TestFormatEntry(t *testing.T) {
 	got := formatEntry(map[string]any{"time": "T", "level": "INFO", "msg": "task started", "task": "dev", "app": "sample"})
 	if got != "T INFO  task started app=sample task=dev" {
 		t.Errorf("%q", got)
+	}
+}
+
+const sealProjectFile = `{:app "sample"
+ :grants {:llm/claude {:provider :anthropic}
+          :mail {:provider :http :host "api.mail.example" :bound :capped
+                 :attach {"authorization" ["Bearer " :key]}
+                 :allow [[:post "/emails"]]}
+          :sms  {:provider :http :host "api.sms.example" :bound :test
+                 :attach {"X-Account" :account
+                          "authorization" ["Basic " :account ":" :token]}
+                 :allow [[:post "/messages"]]}}
+ :tasks {:dev {:grants [:llm/claude :mail :sms]}}
+ :default-task :dev}`
+
+// noTrace fails the test if a secret is in the output, in the log, or in
+// any file the daemon keeps.
+func (m *machine) noTrace(secret string, outputs ...string) {
+	m.t.Helper()
+	log, _ := m.grants("", "log", "-n", "500")
+	for _, out := range append(outputs, log) {
+		if strings.Contains(out, secret) {
+			m.t.Errorf("%q is in output:\n%s", secret, out)
+		}
+	}
+	filepath.WalkDir(m.dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return nil
+		}
+		if data, err := os.ReadFile(path); err == nil && strings.Contains(string(data), secret) {
+			m.t.Errorf("%q is in the clear in %s", secret, path)
+		}
+		return nil
+	})
+}
+
+func TestSeal(t *testing.T) {
+	m := newMachineWith(t, sealProjectFile)
+
+	out, code := m.grants("", "doctor")
+	for _, want := range []string{"FAIL  :mail  not_sealed", "grants seal :mail"} {
+		if code != 1 || !strings.Contains(out, want) {
+			t.Errorf("doctor before sealing: status %d, no %q:\n%s", code, want, out)
+		}
+	}
+
+	const key = "sk-mail-0123456789abcdef"
+	var outputs []string
+	out, code = m.grantsStdin("src", "  "+key+"  \n", "seal", ":mail")
+	outputs = append(outputs, out)
+	for _, want := range []string{"Sealing :mail for sample", "api.mail.example", ":capped", "Sealed.", "ok    :mail"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Errorf("seal :mail: status %d, no %q:\n%s", code, want, out)
+		}
+	}
+	out, _ = m.grants("", "doctor")
+	if !strings.Contains(out, "ok    :mail") || !strings.Contains(out, "not_sealed") {
+		t.Errorf("doctor after sealing :mail:\n%s", out)
+	}
+
+	// Without the colon, and one line for each value.
+	const account, token = "acct-9876543210", "tok-zyxwvutsrqponm"
+	out, code = m.grantsStdin("", account+"\r\n"+token+"\n", "seal", "sms")
+	outputs = append(outputs, out)
+	if code != 0 || !strings.Contains(out, "ok    :sms") || strings.Contains(out, "host   api.mail") {
+		t.Errorf("seal sms: status %d\n%s", code, out)
+	}
+	m.noTrace(key, outputs...)
+	m.noTrace(account, outputs...)
+	m.noTrace(token, outputs...)
+}
+
+func TestSealTooFewLines(t *testing.T) {
+	m := newMachineWith(t, sealProjectFile)
+	out, code := m.grantsStdin("", "only-one-line\n", "seal", "sms")
+	if code != 1 || !strings.Contains(out, ":token") || !strings.Contains(out, "nothing was sealed") {
+		t.Errorf("one line for two values: status %d\n%s", code, out)
+	}
+	out, code = m.grantsStdin("", "a\nb\nc\n", "seal", "sms")
+	if code != 1 || !strings.Contains(out, "more lines") {
+		t.Errorf("three lines for two values: status %d\n%s", code, out)
+	}
+	out, code = m.grantsStdin("", strings.Repeat("k", maxPipedInput+1), "seal", "mail")
+	if code != 1 || !strings.Contains(out, "more than 64 KiB") {
+		t.Errorf("more input than is read: status %d\n%s", code, out)
+	}
+	out, code = m.grantsStdin("", "  \n", "seal", "mail")
+	if code != 1 || !strings.Contains(out, "no value was given for :key") {
+		t.Errorf("an empty value: status %d\n%s", code, out)
+	}
+	out, _ = m.grants("", "doctor")
+	if !strings.Contains(out, "FAIL  :sms  not_sealed") || !strings.Contains(out, "FAIL  :mail  not_sealed") {
+		t.Errorf("doctor after refused seals:\n%s", out)
+	}
+}
+
+func TestSealRefusals(t *testing.T) {
+	m := newMachineWith(t, sealProjectFile)
+	out, code := m.grants("", "seal", ":nope")
+	if code != 1 || !strings.Contains(out, "no grant :nope") || !strings.Contains(out, ":mail, :sms") {
+		t.Errorf("an unknown grant: status %d\n%s", code, out)
+	}
+	out, code = m.grants("", "seal", ":llm/claude")
+	if code != 1 || !strings.Contains(out, ":llm/claude is an :anthropic grant, which has no key to seal") {
+		t.Errorf("an :anthropic grant: status %d\n%s", code, out)
+	}
+	if out, code := m.grants("", "seal"); code != 2 || !strings.Contains(out, "usage: grants seal <grant>") {
+		t.Errorf("no argument: status %d\n%s", code, out)
+	}
+	if _, code := m.grants("", "seal", "a", "b"); code != 2 {
+		t.Errorf("two arguments: status %d", code)
+	}
+}
+
+func TestTrimValue(t *testing.T) {
+	cases := []struct{ provider, in, want string }{
+		{"http", "  key \n", "key"},
+		{"http", "\tkey\r\n\n", "key"},
+		{"anthropic", " key", "key"},
+		{"value", "  a b \n", "  a b "},
+		{"value", "a\r\n", "a"},
+		{"value", "a\n\n", "a\n"},
+		{"value", "a\r", "a\r"},
+		{"value", "a", "a"},
+		{"value", "\n", ""},
+	}
+	for _, c := range cases {
+		if got := trimValue(c.provider, c.in); got != c.want {
+			t.Errorf("trimValue(%q, %q) = %q, want %q", c.provider, c.in, got, c.want)
+		}
 	}
 }
