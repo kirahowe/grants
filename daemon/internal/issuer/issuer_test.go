@@ -144,6 +144,55 @@ func TestT1DefaultTask(t *testing.T) {
 	}
 }
 
+func TestLaunchEnv(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, `{:app "a"
+ :grants {:llm/claude {:provider :anthropic}
+          :llm/openrouter {:provider :http :host "openrouter.ai" :bound :capped
+                           :attach {"authorization" ["Bearer " :key]}
+                           :allow [[:post "/api/v1/chat/completions"]]}}
+ :tasks {:dev   {:grants [:llm/claude :llm/openrouter]
+                 :env {"ANTHROPIC_BASE_URL" :llm/claude
+                       "OPENROUTER_BASE_URL" [:llm/openrouter "/api/v1"]}}
+         :own   {:grants [:llm/claude]
+                 :env {"ANTHROPIC_BASE_URL" :llm/claude
+                       "ANTHROPIC_API_KEY" :llm/claude}}
+         :other {:grants [:llm/openrouter]
+                 :env {"OPENROUTER_BASE_URL" :llm/openrouter}}
+         :bare  {:grants [:llm/claude]}}}`)
+	base := "http://127.0.0.1:7465/t/"
+	cases := map[string]map[string]string{
+		"dev": {
+			"ANTHROPIC_BASE_URL":  base + tokenA + "/llm.claude",
+			"OPENROUTER_BASE_URL": base + tokenA + "/llm.openrouter/api/v1",
+			"ANTHROPIC_API_KEY":   "grants-placeholder",
+		},
+		// The file's own use of the key variable wins.
+		"own": {
+			"ANTHROPIC_BASE_URL": base + tokenA + "/llm.claude",
+			"ANTHROPIC_API_KEY":  base + tokenA + "/llm.claude",
+		},
+		// No Anthropic grant in :env, so no Anthropic variable.
+		"other": {"OPENROUTER_BASE_URL": base + tokenA + "/llm.openrouter"},
+		"bare":  {},
+	}
+	for name, want := range cases {
+		r, err := f.Declare(f.dir, name, tokenA)
+		if err != nil {
+			t.Fatalf("%s: %s", name, err.Message)
+		}
+		if len(r.Env) != len(want) {
+			t.Errorf("%s: env %v, want %v", name, r.Env, want)
+		}
+		for k, v := range want {
+			if r.Env[k] != v {
+				t.Errorf("%s: %s = %q, want %q", name, k, r.Env[k], v)
+			}
+		}
+		r.End()
+	}
+}
+
 func TestNoDefaultTask(t *testing.T) {
 	f := newFixture(t)
 	f.write(t, strings.Replace(sampleFile, ":default-task :dev", "", 1))

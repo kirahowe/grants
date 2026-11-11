@@ -15,6 +15,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"sync"
 
 	"github.com/kirahowe/grants/daemon/internal/gateway"
 	"github.com/kirahowe/grants/daemon/internal/issuer"
@@ -43,6 +44,32 @@ type Server struct {
 	SameUser func(net.Conn) bool
 
 	Logger *slog.Logger // nil means discard
+
+	mu    sync.Mutex
+	conns map[net.Conn]struct{}
+}
+
+// Close closes every connection, which ends every task. Closing the
+// listener, which is the caller's, is what stops new ones.
+func (s *Server) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for conn := range s.conns {
+		conn.Close()
+	}
+}
+
+func (s *Server) track(conn net.Conn, open bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.conns == nil {
+		s.conns = map[net.Conn]struct{}{}
+	}
+	if open {
+		s.conns[conn] = struct{}{}
+	} else {
+		delete(s.conns, conn)
+	}
 }
 
 // Serve accepts connections until the listener closes.
@@ -143,9 +170,10 @@ type (
 		Build    string `json:"build"`
 	}
 	declareReply struct {
-		App  string `json:"app"`
-		Task string `json:"task"`
-		URL  string `json:"url"`
+		App  string            `json:"app"`
+		Task string            `json:"task"`
+		URL  string            `json:"url"`
+		Env  map[string]string `json:"env"`
 	}
 	issuerReply struct {
 		Issuer string     `json:"issuer"`
@@ -191,6 +219,8 @@ func grantReplyOf(name string, p *gateway.Problem) grantReply {
 // task ends when the connection does, whatever the reason.
 func (s *Server) serve(conn net.Conn) {
 	defer conn.Close()
+	s.track(conn, true)
+	defer s.track(conn, false)
 	if s.SameUser != nil && !s.SameUser(conn) {
 		s.logger().Warn("control connection from another user closed")
 		return
@@ -233,7 +263,7 @@ func (s *Server) serve(conn net.Conn) {
 				return
 			}
 			greeted = true
-			write(conn, reply{ID: id, OK: helloReply{Protocol, s.Version, issuer.Build}})
+			write(conn, reply{ID: id, OK: helloReply{Protocol, s.Version, s.Issuer.Build()}})
 			continue
 		}
 
@@ -256,7 +286,7 @@ func (s *Server) serve(conn net.Conn) {
 					break
 				}
 				task = running
-				ok = declareReply{running.App, running.Task, running.URL}
+				ok = declareReply{running.App, running.Task, running.URL, running.Env}
 			}
 		case "issuer":
 			var req issuerRequest
@@ -349,7 +379,7 @@ func (s *Server) register(req registerRequest) (any, *fault) {
 }
 
 func (s *Server) status(req statusRequest) (any, *fault) {
-	out := statusReply{Build: issuer.Build, Daemon: s.Version, Tasks: []taskReply{}}
+	out := statusReply{Build: s.Issuer.Build(), Daemon: s.Version, Tasks: []taskReply{}}
 	for _, t := range s.Issuer.Tasks() {
 		out.Tasks = append(out.Tasks, taskReply{t.App, t.Task, t.Dir, t.Since.UTC().Format("2006-01-02T15:04:05Z")})
 	}

@@ -23,15 +23,21 @@ import (
 	"github.com/kirahowe/grants/daemon/internal/store"
 )
 
-// Build is the name of this build in replies and messages. The unsigned
-// build can't hold a key that only it can use, so it refuses live grants
-// and wrap grants. doc/design.md, "Two builds", says what else differs.
-const Build = "unsigned"
+// Builds, as replies and messages name them. The unsigned build can't hold
+// a key that only it can use, so it refuses live grants and wrap grants.
+// doc/design.md, "Two builds", says what else differs. A development build
+// is an unsigned build whose keys are in software and not in the Secure
+// Enclave. It is for working on the daemon itself.
+const (
+	Unsigned    = "unsigned"
+	Development = "development"
+)
 
 // Config is what an Issuer is made from.
 type Config struct {
 	Store *store.Store
 	Key   keystore.Key // signs identities
+	Build string       // empty means Unsigned
 
 	// Exchange trades a signed identity for an Anthropic credential.
 	Exchange func(ctx context.Context, assertion string, ids anthropic.IDs) (anthropic.Token, error)
@@ -64,12 +70,18 @@ func New(cfg Config) *Issuer {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.Build == "" {
+		cfg.Build = Unsigned
+	}
 	return &Issuer{
 		cfg:     cfg,
 		byToken: map[[sha256.Size]byte]*task{},
 		byTask:  map[*gateway.Task]*task{},
 	}
 }
+
+// Build returns the name of this build.
+func (i *Issuer) Build() string { return i.cfg.Build }
 
 // task is a running task. The gateway sees the embedded part.
 type task struct {
@@ -150,6 +162,11 @@ type Running struct {
 	Task string
 	URL  string // the task's URL at the gateway
 
+	// Env is what the task's :env asks a launcher to set: each variable
+	// and the gateway's base URL for its grant. It holds no credential. A
+	// base URL works only at this gateway and only while the task runs.
+	Env map[string]string
+
 	end func()
 }
 
@@ -190,7 +207,7 @@ func (i *Issuer) declare(dir, name, token string) (*Running, *Error) {
 	}
 	for _, g := range listed.Grants {
 		if file.Grant(g).Bound == policy.Live {
-			return nil, refuse(Unsupported, "the task :%s lists :%s, which is a live grant, and this is the %s build. Live keys need the signed build", name, g, Build)
+			return nil, refuse(Unsupported, "the task :%s lists :%s, which is a live grant, and this is the %s build. Live keys need the signed build", name, g, i.cfg.Build)
 		}
 	}
 
@@ -213,10 +230,12 @@ func (i *Issuer) declare(dir, name, token string) (*Running, *Error) {
 	i.byTask[&t.Task] = t
 
 	var once sync.Once
+	url := i.cfg.BaseURL + "/t/" + token
 	return &Running{
 		App:  file.App,
 		Task: name,
-		URL:  i.cfg.BaseURL + "/t/" + token,
+		URL:  url,
+		Env:  launchEnv(file, listed, url),
 		end: func() {
 			once.Do(func() {
 				i.mu.Lock()
@@ -228,6 +247,24 @@ func (i *Issuer) declare(dir, name, token string) (*Running, *Error) {
 			})
 		},
 	}, nil
+}
+
+// launchEnv works out a task's :env. An SDK that is given a base URL and no
+// key may go looking for a real one on disk, so a task that points a
+// variable at an Anthropic grant also gets the SDK's key variable, set to a
+// placeholder, unless the file sets that variable itself.
+func launchEnv(file *policy.File, t *policy.Task, url string) map[string]string {
+	env := map[string]string{}
+	anthropicGrant := false
+	for _, e := range t.Env {
+		g := file.Grant(e.Grant)
+		env[e.Name] = url + "/" + g.Segment() + e.Suffix
+		anthropicGrant = anthropicGrant || g.Provider == policy.Anthropic
+	}
+	if _, set := env[anthropic.KeyVariable]; anthropicGrant && !set {
+		env[anthropic.KeyVariable] = gateway.Placeholder
+	}
+	return env
 }
 
 // validToken reports whether s has the form of a task token: gt1 and 52
@@ -269,9 +306,9 @@ func (i *Issuer) Problem(t *gateway.Task, g *policy.Grant) *gateway.Problem {
 func (i *Issuer) problem(app string, g *policy.Grant) *gateway.Problem {
 	switch {
 	case g.Bound == policy.Live:
-		return &gateway.Problem{Code: gateway.Unsupported, Message: fmt.Sprintf(":%s is a live grant, and this is the %s build. Live keys need the signed build", g.Name, Build)}
+		return &gateway.Problem{Code: gateway.Unsupported, Message: fmt.Sprintf(":%s is a live grant, and this is the %s build. Live keys need the signed build", g.Name, i.cfg.Build)}
 	case g.Provider == policy.Wrap:
-		return &gateway.Problem{Code: gateway.Unsupported, Message: fmt.Sprintf(":%s is a wrap grant, and this is the %s build. Wrap grants need the signed build", g.Name, Build)}
+		return &gateway.Problem{Code: gateway.Unsupported, Message: fmt.Sprintf(":%s is a wrap grant, and this is the %s build. Wrap grants need the signed build", g.Name, i.cfg.Build)}
 	case g.Provider == policy.HTTP:
 		return &gateway.Problem{Code: gateway.Unsupported, Message: fmt.Sprintf(":%s needs a sealed key, and this build can't seal one yet", g.Name)}
 	}

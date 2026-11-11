@@ -16,6 +16,11 @@ const Audience = "https://api.anthropic.com"
 // removes it and attaches the real credential.
 const PlaceholderHeader = "x-api-key"
 
+// KeyVariable is the environment variable Anthropic's SDKs read a key
+// from. A launcher sets it to a placeholder, which wins over every other
+// place an SDK would look for a key.
+const KeyVariable = "ANTHROPIC_API_KEY"
+
 // Allow is the built-in list from doc/protocol.md section 3.5. It is as wide
 // as the provider's own scope might be, and the provider refuses what its
 // scope doesn't cover. A grant's own :allow narrows it further.
