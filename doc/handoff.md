@@ -57,11 +57,9 @@ session.
    the owner's request. [checks.md](checks.md) has each result, and none of
    them changes the plan. A second run the same evening spent past a
    workspace's limit of $1 and saw it enforced, a minute or so late. Both
-   runs archived their service accounts, issuers, and rules. The owner
-   deleted the first test workspace. The second, `grants-spike`, has spent
-   its limit and says it will refuse requests until 2026-12-01, so `grants
-   init` needs another workspace. Raising the limit may restore this one,
-   which wasn't tried.
+   runs archived their service accounts, issuers, and rules, and the owner
+   deleted both test workspaces afterwards, so `grants init` needs a new
+   one.
 2. Run `daemon/packaging/build.sh check-enclave`. It builds
    `daemon/build/grants` and runs the one test that makes keys in the
    Secure Enclave. It keeps nothing: the stored forms are in memory and go
@@ -153,6 +151,19 @@ Nothing built so far rules the first one out: the gateway asks for
 credentials through one interface and signs through another, and neither
 knows about the enclave.
 
+Two decisions from the Anthropic check. [checks.md](checks.md) has the
+measurements.
+
+- How much overshoot is acceptable. A workspace's spend limit took over a
+  minute to stop requests, and until then a task can spend what the rate
+  limits allow. Lower rate limits on the workspace are a Console setting
+  and haven't been tried. If they aren't enough, request budgets
+  ([later.md](later.md)) come into the first version.
+- How long a removed grant may keep working. Archiving a rule stopped new
+  exchanges within a minute, but a credential already issued lasted until
+  it expired, ten minutes later. The design doesn't yet say that a
+  credential's lifetime is also how long removal takes.
+
 ## Things the other documents don't say
 
 The notes from the last handoff about building still hold: sign again after
@@ -238,3 +249,7 @@ the server stopped. Try changes in a JVM on a copy first.
   it back. On 2026-11-11 two `ask` rules for `jj tugp` were added to the live
   file, because the alias pushed without matching the rule for `jj git push`.
   The repository's copy doesn't have them until that sync is done.
+- The Anthropic check left little behind. Three archived service accounts
+  named `grants-spike`, and two archived issuers and rules, are still
+  listed when archived ones are asked for. The admin login's profile and
+  the rest of `~/.config/anthropic` are deleted, so `ant` is logged out.
