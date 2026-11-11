@@ -77,10 +77,10 @@ The same run answered four smaller questions:
   accepted one under `issuer.grants.invalid`.
 - The inference scope covers the batch endpoints.
 - Anthropic refuses an identity token that claims too long a life.
-- A workspace's spend limit should count these credentials, and that's as
-  far as the run went. The usage report counted the run's request in the
-  rule's workspace, and a rule can't mint a credential for any other. The
-  run didn't spend up to a limit to see a request refused.
+- A workspace's spend limit stops these credentials, a minute or so late.
+  A second run the same evening spent past a limit of $1, and the refusals
+  began between 63 and 84 seconds after. A rule can't mint a credential
+  for any other workspace.
 
 [checks.md](checks.md) has each result.
 
@@ -344,11 +344,11 @@ Rules for the build:
 
 ## What could change the plan
 
-- **A workspace's spend limit doesn't stop federated credentials.** The
-  Anthropic check showed that their requests are counted in the rule's
-  workspace. It didn't spend up to a limit to see one enforced. If a limit
-  turns out not to hold, nothing caps what an agent can spend, and request
-  budgets ([later.md](later.md)) move into the first version.
+- **The overshoot past a spend limit is too much.** The limit holds, but
+  the Anthropic check saw it take over a minute to stop requests, and in
+  that time a task can spend what the rate limits allow. If lower rate
+  limits on the workspace don't make that small enough, request budgets
+  ([later.md](later.md)) move into the first version.
 - **Restoring or using an enclave key through the Swift bridge misbehaves.**
   The fallback is the route through Security.framework, which also worked.
 - **No good answer for servers inside a sandbox.** Agent sessions that need

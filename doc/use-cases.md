@@ -284,9 +284,9 @@ gives new connection ids that the application has to map onto its accounts.
 After the first stage:
 
 - An unsandboxed process can declare `:dev` and call Anthropic as this
-  application. A spend limit on the workspace should cap that. The hand
-  check showed that usage on these credentials is counted in the workspace,
-  and didn't spend up to the limit to see it enforced.
+  application. A spend limit on the workspace caps that, a minute or so
+  late: the hand check spent past a limit of $1 and was refused from 63 to
+  84 seconds after.
 - The live Plaid key, the database key, and the stored bank credentials are
   exactly as exposed as today.
 

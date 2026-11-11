@@ -413,11 +413,13 @@ lists it.
     prefix separates applications only as far as honest code goes.
 18. **The spending limit is the provider's.** The first version has no
     budgets of its own and relies on a workspace's spend limit. The hand
-    check showed that usage on a credential from an exchange is counted in
-    the rule's workspace, and that one can't be minted for another
-    workspace. Anthropic's reference says the workspace's quota and billing
-    apply to it. Nobody has spent up to a limit to see a request refused,
-    so the cap is expected and hasn't been seen.
+    check saw one hold for credentials from an exchange: after spending
+    past a limit of $1, requests were refused, and a credential can't be
+    minted for another workspace. But the refusals began over a minute
+    after the limit was crossed, and nothing stopped a request before
+    then. A task can overshoot by what the rate limits let it spend in
+    that time, which for this organization is dollars a minute. Lower rate
+    limits on the workspace would shrink that, and haven't been tried.
 19. **An exclusion is a hole.** Whatever the owner lets a sandboxed session
     run outside its sandbox, such as a push or a nested review, runs with
     the developer's access and with arguments and repository config that the

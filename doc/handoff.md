@@ -55,10 +55,13 @@ session.
 1. The Anthropic check. Done on 2026-11-11, and it passed. The owner made
    the test workspace and logged in, and an agent session ran the rest at
    the owner's request. [checks.md](checks.md) has each result, and none of
-   them changes the plan. One thing is still unseen: a spend limit refusing
-   a request. The run archived its service account, issuer, and rule, and
-   the owner deleted the test workspace afterwards, so `grants init` needs
-   a new one.
+   them changes the plan. A second run the same evening spent past a
+   workspace's limit of $1 and saw it enforced, a minute or so late. Both
+   runs archived their service accounts, issuers, and rules. The owner
+   deleted the first test workspace. The second, `grants-spike`, has spent
+   its limit and says it will refuse requests until 2026-12-01, so `grants
+   init` needs another workspace. Raising the limit may restore this one,
+   which wasn't tried.
 2. Run `daemon/packaging/build.sh check-enclave`. It builds
    `daemon/build/grants` and runs the one test that makes keys in the
    Secure Enclave. It keeps nothing: the stored forms are in memory and go
