@@ -276,6 +276,42 @@ These are sent by the `grants` command.
 | `status`   | Returns the build, the running tasks, and for a directory each grant's readiness               | `doctor` |
 | `log`      | Returns recent log entries                                                                      | `log` |
 
+The messages for the operations the first milestone has:
+
+```
+{"id": 2, "op": "issuer"}
+  -> {"issuer": "https://issuer.grants.invalid/k3...", "kid": "...", "jwk": {...}}
+
+{"id": 3, "op": "register", "dir": "/Users/kira/code/projects/finance-aggregator",
+ "grant": "llm/claude",
+ "anthropic": {"federation_rule_id": "fdrl_...", "organization_id": "...",
+               "service_account_id": "svac_...", "workspace_id": "wrkspc_..."}}
+  -> {}
+
+{"id": 4, "op": "test", "dir": "...", "grant": "llm/claude"}
+  -> {"name": "llm/claude", "ready": true}
+  -> {"name": "llm/claude", "ready": false,
+      "problem": {"code": "exchange_refused", "message": "..."}}
+
+{"id": 5, "op": "status", "dir": "..."}
+  -> {"build": "unsigned", "daemon": "0.1.0",
+      "tasks": [{"app": "...", "task": "dev", "dir": "...", "since": "2026-11-11T20:14:03Z"}],
+      "app": "finance-aggregator",
+      "grants": [{"name": "llm/claude", "ready": true}]}
+
+{"id": 6, "op": "log", "limit": 200}
+  -> {"entries": [{"time": "...", "level": "INFO", "msg": "task started", ...}]}
+```
+
+Every operation that concerns one application takes a `dir`, and the daemon
+reads the application's name from the file there, as `declare` does.
+`status` without a `dir` leaves out `app` and `grants`.
+
+The first `issuer` request on a machine chooses the issuer's URL: the one in
+`url` if the request has it, and otherwise a name under
+`issuer.grants.invalid` with a random part. After that the URL can't change,
+and a request with a different `url` is refused.
+
 In the unsigned build, `grants approve` prints the differences and asks at
 the terminal. `grants seal` prints what it's about to seal for (the host,
 the header, and the bound), reads each value from the terminal without echo,
@@ -295,7 +331,7 @@ next. `reason` and `line` are present for `invalid_file`.
 | Code                  | Meaning                                                              |
 | --------------------- | -------------------------------------------------------------------- |
 | `unsupported_version` | No protocol number in common                                         |
-| `bad_request`         | A malformed message, an unknown key, or a second `declare`           |
+| `bad_request`         | A malformed message, an unknown key or op, a first message that isn't `hello`, or a second `declare` |
 | `no_file`             | No `grants.edn` in the directory, or it's a symbolic link            |
 | `invalid_file`        | The file failed the grammar or the schema                            |
 | `no_task`             | The task isn't in the file, or none was named and there's no default |

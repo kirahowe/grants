@@ -1,0 +1,418 @@
+package control
+
+import (
+	"bufio"
+	"context"
+	"encoding/json/v2"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kirahowe/grants/daemon/internal/issuer"
+	"github.com/kirahowe/grants/daemon/internal/keystore/softkey"
+	"github.com/kirahowe/grants/daemon/internal/providers/anthropic"
+	"github.com/kirahowe/grants/daemon/internal/store"
+)
+
+const (
+	tokenA = "gt1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	tokenB = "gt1bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+	file = `{:app "finance-aggregator"
+ :grants {:llm/claude {:provider :anthropic}
+          :plaid/live {:provider :http :host "production.plaid.com" :bound :live
+                       :attach {"PLAID-SECRET" :secret} :allow [[:post "/x"]]}}
+ :tasks {:dev {:grants [:llm/claude]} :live {:grants [:plaid/live]}}
+ :default-task :dev}`
+)
+
+// daemon is a control server on a real Unix socket, over a temporary store
+// and a project directory.
+type daemon struct {
+	socket  string
+	project string
+	issuer  *issuer.Issuer
+	store   *store.Store
+	refuse  bool // make the stand-in for Anthropic refuse the exchange
+}
+
+func start(t *testing.T) *daemon {
+	t.Helper()
+	// A Unix socket's path is limited to about 100 bytes, and the test
+	// directory Go offers can be longer than that.
+	short, err := os.MkdirTemp("", "gc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(short) })
+
+	d := &daemon{socket: filepath.Join(short, "c.sock"), project: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(d.project, "grants.edn"), []byte(file), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if d.store, err = store.Open(filepath.Join(short, "issuer")); err != nil {
+		t.Fatal(err)
+	}
+	log, err := d.store.OpenLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { log.Close() })
+	logger := slog.New(slog.NewJSONHandler(log, nil))
+
+	stored, _ := softkey.Store{}.Create()
+	key, _ := softkey.Store{}.Open(stored)
+	d.issuer = issuer.New(issuer.Config{
+		Store: d.store, Key: key, BaseURL: "http://127.0.0.1:7465", Log: logger,
+		Exchange: func(context.Context, string, anthropic.IDs) (anthropic.Token, error) {
+			if d.refuse {
+				return anthropic.Token{}, &anthropic.Refused{Status: 401}
+			}
+			return anthropic.Token{Value: "t", Lifetime: 10 * time.Minute}, nil
+		},
+	})
+	l, err := net.Listen("unix", d.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	srv := &Server{Issuer: d.issuer, Store: d.store, Log: log, Version: "0.1.0-test", Logger: logger}
+	go srv.Serve(l)
+	return d
+}
+
+// client is one connection.
+type client struct {
+	t    *testing.T
+	conn net.Conn
+	in   *bufio.Reader
+}
+
+func (d *daemon) dial(t *testing.T) *client {
+	t.Helper()
+	conn, err := net.Dial("unix", d.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	return &client{t, conn, bufio.NewReader(conn)}
+}
+
+// hello dials and greets.
+func (d *daemon) hello(t *testing.T) *client {
+	t.Helper()
+	c := d.dial(t)
+	got := c.send(`{"id":0,"op":"hello","protocol":1,"client":"test 0"}`)
+	if got.Error != nil {
+		t.Fatalf("hello: %+v", got.Error)
+	}
+	return c
+}
+
+type answer struct {
+	ID    int64          `json:"id"`
+	OK    map[string]any `json:"ok"`
+	Error *struct {
+		Code, Message, Reason string
+		Line                  int
+	} `json:"error"`
+}
+
+func (c *client) send(line string) answer {
+	c.t.Helper()
+	if _, err := c.conn.Write([]byte(line + "\n")); err != nil {
+		c.t.Fatal(err)
+	}
+	return c.read()
+}
+
+func (c *client) read() answer {
+	c.t.Helper()
+	raw, err := c.in.ReadBytes('\n')
+	if err != nil {
+		c.t.Fatalf("reading a reply: %v", err)
+	}
+	var a answer
+	if err := json.Unmarshal(raw, &a, json.MatchCaseInsensitiveNames(true)); err != nil {
+		c.t.Fatalf("reply %s: %v", raw, err)
+	}
+	if (a.OK == nil) == (a.Error == nil) {
+		c.t.Fatalf("a reply has to carry exactly one of ok and error: %s", raw)
+	}
+	return a
+}
+
+// closed reports whether the daemon has closed the connection.
+func (c *client) closed() bool {
+	c.conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, err := c.in.ReadByte()
+	return err != nil && !os.IsTimeout(err)
+}
+
+func (c *client) wantError(line, code string) answer {
+	c.t.Helper()
+	a := c.send(line)
+	if a.Error == nil || a.Error.Code != code {
+		c.t.Fatalf("%s: got %+v %+v, want %s", line, a.OK, a.Error, code)
+	}
+	if a.Error.Message == "" {
+		c.t.Errorf("%s: the error has no message", line)
+	}
+	return a
+}
+
+func (d *daemon) declare(token, task string) string {
+	return `{"id":1,"op":"declare","dir":"` + d.project + `","task":"` + task + `","token":"` + token + `"}`
+}
+
+func TestHello(t *testing.T) {
+	d := start(t)
+	c := d.dial(t)
+	a := c.send(`{"id":7,"op":"hello","protocol":1,"client":"grants-clj 0.1.0"}`)
+	if a.ID != 7 || a.OK["protocol"] != float64(1) || a.OK["daemon"] != "0.1.0-test" || a.OK["build"] != "unsigned" {
+		t.Errorf("hello: %+v", a)
+	}
+}
+
+func TestHelloIsRequiredFirst(t *testing.T) {
+	d := start(t)
+	c := d.dial(t)
+	c.wantError(`{"id":1,"op":"status"}`, "bad_request")
+	if !c.closed() {
+		t.Error("the connection stayed open after a first message that wasn't hello")
+	}
+}
+
+func TestUnsupportedVersion(t *testing.T) {
+	d := start(t)
+	c := d.dial(t)
+	c.wantError(`{"id":0,"op":"hello","protocol":2,"client":"x"}`, "unsupported_version")
+	if !c.closed() {
+		t.Error("the connection stayed open after unsupported_version")
+	}
+}
+
+func TestMalformedMessages(t *testing.T) {
+	d := start(t)
+	for name, line := range map[string]string{
+		"not JSON":       `hello`,
+		"no id":          `{"op":"hello","protocol":1,"client":"x"}`,
+		"a string id":    `{"id":"1","op":"hello","protocol":1,"client":"x"}`,
+		"no op":          `{"id":1}`,
+		"a key twice":    `{"id":1,"id":2,"op":"hello","protocol":1,"client":"x"}`,
+		"an array":       `[1]`,
+		"an unknown key": `{"id":1,"op":"hello","protocol":1,"client":"x","extra":true}`,
+		"a wrong type":   `{"id":1,"op":"hello","protocol":"1","client":"x"}`,
+		"two objects":    `{"id":1,"op":"hello","protocol":1,"client":"x"}{"id":2}`,
+	} {
+		c := d.dial(t)
+		a := c.send(line)
+		if a.Error == nil || a.Error.Code != "bad_request" {
+			t.Errorf("%s: %+v %+v", name, a.OK, a.Error)
+		}
+	}
+
+	c := d.hello(t)
+	c.wantError(`{"id":2,"op":"status","dir":"/x","extra":1}`, "bad_request")
+	c.wantError(`{"id":3,"op":"frobnicate"}`, "bad_request")
+	c.wantError(`{"id":4,"op":"hello","protocol":1,"client":"x"}`, "bad_request")
+	// An unknown key or op doesn't end the connection.
+	if a := c.send(`{"id":5,"op":"status"}`); a.Error != nil || a.ID != 5 {
+		t.Errorf("status after bad requests: %+v", a)
+	}
+}
+
+func TestALineOverTheLimit(t *testing.T) {
+	d := start(t)
+	c := d.hello(t)
+	c.conn.SetDeadline(time.Now().Add(20 * time.Second))
+	go c.conn.Write([]byte(`{"id":1,"op":"status","dir":"` + strings.Repeat("a", maxLine) + `"}` + "\n"))
+	if a := c.read(); a.Error == nil || a.Error.Code != "bad_request" {
+		t.Errorf("%+v", a)
+	}
+}
+
+func TestDeclare(t *testing.T) {
+	d := start(t)
+	c := d.hello(t)
+	a := c.send(d.declare(tokenA, "dev"))
+	if a.Error != nil {
+		t.Fatalf("%+v", a.Error)
+	}
+	if a.OK["app"] != "finance-aggregator" || a.OK["task"] != "dev" || a.OK["url"] != "http://127.0.0.1:7465/t/"+tokenA {
+		t.Errorf("declare: %+v", a.OK)
+	}
+	if d.issuer.Task(tokenA) == nil {
+		t.Fatal("no task after declare")
+	}
+
+	// T4: a second declare on one connection.
+	c.wantError(d.declare(tokenB, "dev"), "bad_request")
+	if d.issuer.Task(tokenA) == nil || d.issuer.Task(tokenB) != nil {
+		t.Error("a refused second declare changed the tasks")
+	}
+
+	// T5: the token is held.
+	other := d.hello(t)
+	other.wantError(d.declare(tokenA, "dev"), "token_in_use")
+
+	// T6: the holder's connection closes, for whatever reason.
+	c.conn.Close()
+	waitFor(t, "the task to end", func() bool { return d.issuer.Task(tokenA) == nil })
+
+	// T7: the same token declares again, on the connection that was just
+	// refused, and gets the same URL.
+	a = other.send(d.declare(tokenA, ""))
+	if a.Error != nil || a.OK["url"] != "http://127.0.0.1:7465/t/"+tokenA || a.OK["task"] != "dev" {
+		t.Errorf("declaring again: %+v %+v", a.OK, a.Error)
+	}
+}
+
+func TestDeclareErrors(t *testing.T) {
+	d := start(t)
+	c := d.hello(t)
+	c.wantError(d.declare(tokenA, "live"), "unsupported") // T2
+	c.wantError(d.declare(tokenA, "nope"), "no_task")
+	c.wantError(d.declare("short", "dev"), "bad_request")
+	c.wantError(`{"id":1,"op":"declare","dir":"`+t.TempDir()+`","token":"`+tokenA+`"}`, "no_file")
+	c.wantError(`{"id":1,"op":"declare","dir":"`+d.project+`","token":"`+tokenA+`","session":true}`, "unsupported")
+	c.wantError(`{"id":1,"op":"declare","dir":"`+d.project+`","token":"`+tokenA+`","file":"{}"}`, "bad_request")
+
+	os.WriteFile(filepath.Join(d.project, "grants.edn"), []byte("{:app \"a\"\n :app \"b\"}"), 0o644)
+	a := c.wantError(d.declare(tokenA, "dev"), "invalid_file")
+	if a.Error.Reason != "duplicate_key" || a.Error.Line != 2 {
+		t.Errorf("invalid_file: %+v", a.Error)
+	}
+	// None of those left a task, so the connection can still declare.
+	os.WriteFile(filepath.Join(d.project, "grants.edn"), []byte(file), 0o644)
+	if a := c.send(d.declare(tokenA, "dev")); a.Error != nil {
+		t.Errorf("declare after refusals: %+v", a.Error)
+	}
+}
+
+func TestIssuerRegisterTestStatus(t *testing.T) {
+	d := start(t)
+	c := d.hello(t)
+
+	a := c.send(`{"id":1,"op":"issuer"}`)
+	if a.Error != nil {
+		t.Fatalf("%+v", a.Error)
+	}
+	url, _ := a.OK["issuer"].(string)
+	jwk, _ := a.OK["jwk"].(map[string]any)
+	if !strings.HasPrefix(url, "https://issuer.grants.invalid/") || a.OK["kid"] == "" || jwk["kid"] != a.OK["kid"] || jwk["crv"] != "P-256" {
+		t.Errorf("issuer: %+v", a.OK)
+	}
+	if again := c.send(`{"id":2,"op":"issuer"}`); again.OK["issuer"] != url {
+		t.Errorf("the issuer's URL changed from %s to %v", url, again.OK["issuer"])
+	}
+	c.wantError(`{"id":3,"op":"issuer","url":"https://elsewhere.example/x"}`, "bad_request")
+	c.wantError(`{"id":3,"op":"issuer","url":"http://plain.example/x"}`, "bad_request")
+
+	dir := `"dir":"` + d.project + `"`
+	status := c.send(`{"id":4,"op":"status",` + dir + `}`)
+	grants, _ := status.OK["grants"].([]any)
+	if status.OK["app"] != "finance-aggregator" || status.OK["build"] != "unsigned" || len(grants) != 2 {
+		t.Fatalf("status: %+v", status.OK)
+	}
+	claude := grants[0].(map[string]any)
+	if claude["name"] != "llm/claude" || claude["ready"] != false || claude["problem"].(map[string]any)["code"] != "not_registered" {
+		t.Errorf("llm/claude before setup: %+v", claude)
+	}
+	if got := c.send(`{"id":5,"op":"test",` + dir + `,"grant":"llm/claude"}`); got.OK["ready"] != false {
+		t.Errorf("test before setup: %+v", got.OK)
+	}
+
+	ids := `"anthropic":{"federation_rule_id":"fdrl_1","organization_id":"org","service_account_id":"svac_1","workspace_id":"wrkspc_1"}`
+	c.wantError(`{"id":6,"op":"register",`+dir+`,"grant":"llm/claude"}`, "bad_request")
+	c.wantError(`{"id":6,"op":"register",`+dir+`,"grant":"llm/claude","anthropic":{"federation_rule_id":"fdrl_1"}}`, "bad_request")
+	c.wantError(`{"id":6,"op":"register",`+dir+`,"grant":"plaid/live",`+ids+`}`, "bad_request")
+	c.wantError(`{"id":6,"op":"register",`+dir+`,"grant":"nope",`+ids+`}`, "bad_request")
+	if got := c.send(`{"id":7,"op":"register",` + dir + `,"grant":"llm/claude",` + ids + `}`); got.Error != nil {
+		t.Fatalf("register: %+v", got.Error)
+	}
+	if r, ok := d.store.Registration("finance-aggregator", "llm/claude"); !ok || r.Anthropic.Workspace != "wrkspc_1" {
+		t.Errorf("stored registration %+v", r)
+	}
+
+	if got := c.send(`{"id":8,"op":"test",` + dir + `,"grant":"llm/claude"}`); got.OK["ready"] != true || got.OK["problem"] != nil {
+		t.Errorf("test after setup: %+v", got.OK)
+	}
+	d.refuse = true
+	got := c.send(`{"id":9,"op":"test",` + dir + `,"grant":"llm/claude"}`)
+	if got.OK["ready"] != false || got.OK["problem"].(map[string]any)["code"] != "exchange_refused" {
+		t.Errorf("test when the provider refuses: %+v", got.OK)
+	}
+
+	c.send(d.declare(tokenA, "dev"))
+	status = c.send(`{"id":10,"op":"status"}`)
+	tasks, _ := status.OK["tasks"].([]any)
+	if len(tasks) != 1 || tasks[0].(map[string]any)["task"] != "dev" || status.OK["grants"] != nil {
+		t.Errorf("status with a task and no dir: %+v", status.OK)
+	}
+
+	log := c.send(`{"id":11,"op":"log","limit":50}`)
+	entries, _ := log.OK["entries"].([]any)
+	var messages []string
+	for _, e := range entries {
+		messages = append(messages, e.(map[string]any)["msg"].(string))
+	}
+	joined := strings.Join(messages, ", ")
+	for _, want := range []string{"registered", "exchange", "exchange refused", "task started"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("the log has no %q entry: %s", want, joined)
+		}
+	}
+	if strings.Contains(string(mustRead(t, filepath.Join(d.store.Dir(), "log.jsonl"))), tokenA) {
+		t.Error("the log holds a task token")
+	}
+}
+
+func TestAnotherUsersConnectionIsClosed(t *testing.T) {
+	d := start(t)
+	short, _ := os.MkdirTemp("", "gc")
+	t.Cleanup(func() { os.RemoveAll(short) })
+	l, err := net.Listen("unix", filepath.Join(short, "c.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	srv := &Server{Issuer: d.issuer, Store: d.store, SameUser: func(net.Conn) bool { return false }}
+	go srv.Serve(l)
+
+	conn, err := net.Dial("unix", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.Write([]byte(`{"id":0,"op":"hello","protocol":1,"client":"x"}` + "\n"))
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if n, err := conn.Read(make([]byte, 1)); n != 0 || err == nil || os.IsTimeout(err) {
+		t.Errorf("read %d bytes, %v. Want the connection closed with nothing said", n, err)
+	}
+}
+
+func waitFor(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !done() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}

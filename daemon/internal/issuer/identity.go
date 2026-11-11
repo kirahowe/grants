@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json/v2"
 	"fmt"
+	"net/url"
 	"time"
 
 	"github.com/kirahowe/grants/daemon/internal/keystore"
@@ -97,4 +98,29 @@ type JWK struct {
 func PublicJWK(pub *ecdsa.PublicKey) JWK {
 	x, y := coordinates(pub)
 	return JWK{Kty: "EC", Crv: "P-256", X: x, Y: y, Use: "sig", Alg: "ES256", Kid: Thumbprint(pub)}
+}
+
+// PublicKey returns the issuer's signing key as a provider registers it.
+func (i *Issuer) PublicKey() JWK { return PublicJWK(i.cfg.Key.Public()) }
+
+// NewIssuerURL makes the URL a new machine's issuer is known by. Nothing
+// fetches it. A provider only compares it with the iss claim, so it is a
+// name under a domain that can never resolve, with a random part that keeps
+// two machines apart.
+func NewIssuerURL() string {
+	id := make([]byte, 10)
+	if _, err := rand.Read(id); err != nil {
+		panic(err)
+	}
+	return "https://issuer.grants.invalid/" + b64.EncodeToString(id)
+}
+
+// CheckIssuerURL reports whether a URL can be an issuer's name: https, a
+// host, a path, and nothing that would need escaping inside a JWT.
+func CheckIssuerURL(s string) error {
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil || u.String() != s {
+		return fmt.Errorf("the issuer's URL has to be a plain https URL with no query, such as https://issuer.example.com/laptop, and %q isn't", s)
+	}
+	return nil
 }
