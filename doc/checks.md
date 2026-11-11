@@ -119,6 +119,7 @@ of this was tested directly.
 | Go's JSON decoder refuses a duplicate key | The original package keeps the last one and matches names without regard to case. `encoding/json/v2` refuses the duplicate | Tested |
 | A general EDN reader is safe for a policy file | False. `clojure.edn` and the one Go library disagree on duplicate keys and unknown tags, and `clojure.edn` rewrites several inputs silently | Tested in Clojure, Babashka, and Go |
 | A strict reader for the subset is small | Yes. One was written in about 300 lines of Go | Built, with a short fuzz run |
+| A host whose last label isn't all digits can't be an address | False. The system resolver also reads hex labels as numbers: `0x7f.0.0.0x1` resolved to `127.0.0.1`, and `1.0x7f` to `1.0.0.127` | Tested with Go's `net.LookupHost` |
 | A specific loopback bind can be taken by another process | Not on `127.0.0.1` while it's held. `::1` is separate and has to be held too. `localhost` resolves to `::1` first | Tested |
 | Node's `fetch` sends `Origin` to a local server | No. It sends `Sec-Fetch-Mode` only | Tested |
 | stripe-node accepts a base URL with a path | False. It takes a host, a port, and a protocol | Read |

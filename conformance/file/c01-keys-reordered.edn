@@ -1,0 +1,14 @@
+;; The same file as c-base.edn with its keys in another order, and this
+;; comment.
+{:default-task :dev, :app "horizon",
+ :tasks {:agent {:grants [:llm/claude]}
+         :dev   {:grants [:llm/claude :plaid/sandbox]}}
+ :grants {:plaid/sandbox {:allow    [[:post "/link/token/create"]
+                                     [:post "/item/public_token/exchange"]
+                                     [:post "/transactions/sync"]]
+                          :attach   {"PLAID-SECRET"    :secret   ; the secret first
+                                     "PLAID-CLIENT-ID" :client-id}
+                          :bound    :test
+                          :host     "sandbox.plaid.com"
+                          :provider :http}
+          :llm/claude    {:provider :anthropic}}}

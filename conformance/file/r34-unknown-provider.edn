@@ -1,0 +1,3 @@
+{:app "a"
+ :grants {:pay/stripe {:provider :stripe}}
+ :tasks {}}

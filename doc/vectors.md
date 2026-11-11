@@ -24,6 +24,9 @@ A file is accepted, or refused with one of these reason codes: `bad_encoding`,
 `bad_slot`, `bad_pattern`, `bad_method`, `reserved`, `bad_variable`,
 `bad_suffix`, `unknown_grant`, `unknown_task`.
 
+A refusal also carries the line the offending form starts on, and the
+fixtures pin it.
+
 | # | File | Expected | Seen |
 | --- | --- | --- | --- |
 | R1 | `{:app "a" :grants {} :tasks {}}` | Accepted | |
@@ -42,7 +45,7 @@ A file is accepted, or refused with one of these reason codes: `bad_encoding`,
 | R14 | `:app "My App"` | `bad_app` | |
 | R15 | `:grants [...]` (a vector where a map belongs) | `wrong_type` | |
 | R16 | A grant with `:provider :http` and no `:allow` | `missing_key` | |
-| R17 | `:host "127.0.0.1"`, `"2130706433"`, `"localhost"`, `"Example.com"`, or `"example.com."` | `bad_host` | |
+| R17 | `:host "127.0.0.1"`, `"2130706433"`, `"0x7f.0.0.0x1"`, `"localhost"`, `"Example.com"`, or `"example.com."` | `bad_host` | The system resolver reads `0x7f.0.0.0x1` as `127.0.0.1` |
 | R18 | `:attach {"Authorization" :key "authorization" :key}` | `duplicate_key` | |
 | R19 | `:attach {"host" :key}` or `{"grants-x" :key}` | `bad_header` | |
 | R20 | `:attach {"x-key" ["Bearer "]}`, a template with no slot | `bad_template` | |
@@ -58,6 +61,9 @@ A file is accepted, or refused with one of these reason codes: `bad_encoding`,
 | R30 | `:env {"X_URL" [:llm/claude "v1"]}` or a suffix with a space | `bad_suffix` | |
 | R31 | Grants `:plaid/api` and `:plaid-api` in one file | Accepted. Segments `plaid.api` and `plaid-api` | |
 | R32 | A file with a `:bound :live` grant and a `:wrap` grant | Accepted, in both builds | |
+| R33 | A carriage return with no line feed after it, or an escape character inside a comment | `bad_encoding` | A terminal acts on both, so later text can overwrite what a reviewer saw |
+| R34 | `:provider :stripe`, or `:bound :sandbox` | `wrong_type` | |
+| R35 | `:attach {"x-key" ["Bearer " :key "\r\nx-evil: 1"]}` | `bad_template` | |
 
 Hashes:
 

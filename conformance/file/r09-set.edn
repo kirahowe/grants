@@ -1,0 +1,3 @@
+{:app "a"
+ :grants {:g {:provider :anthropic}}
+ :tasks {:t {:grants #{:g}}}}

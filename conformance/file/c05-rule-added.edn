@@ -1,0 +1,22 @@
+{:app "horizon"
+
+ :grants
+ {:llm/claude
+  {:provider :anthropic}
+
+  :plaid/sandbox
+  {:provider :http
+   :host     "sandbox.plaid.com"
+   :bound    :test
+   :attach   {"PLAID-CLIENT-ID" :client-id
+              "PLAID-SECRET"    :secret}
+   :allow    [[:post "/link/token/create"]
+              [:post "/item/public_token/exchange"]
+              [:post "/transactions/sync"]
+              [:post "/accounts/get"]]}}
+
+ :tasks
+ {:dev   {:grants [:llm/claude :plaid/sandbox]}
+  :agent {:grants [:llm/claude]}}
+
+ :default-task :dev}

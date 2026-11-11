@@ -1,0 +1,1 @@
+{"app":"a","grants":{"plaid-api":{"provider":"anthropic"},"plaid/api":{"provider":"anthropic"}},"tasks":{"dev":{"grants":["plaid-api","plaid/api"]}}}

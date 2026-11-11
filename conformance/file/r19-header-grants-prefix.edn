@@ -1,0 +1,7 @@
+{:app "a"
+ :grants {:g {:provider :http
+              :host "api.example.com"
+              :bound :test
+              :attach {"grants-x" :key}
+              :allow [[:post "/v1/messages"]]}}
+ :tasks {}}

@@ -1,0 +1,5 @@
+{:app "a"
+ :grants {:llm/claude {:provider :anthropic}
+          :llm/other  {:provider :anthropic}}
+ :tasks {:dev {:grants [:llm/claude]
+               :env {"OTHER_BASE_URL" :llm/other}}}}

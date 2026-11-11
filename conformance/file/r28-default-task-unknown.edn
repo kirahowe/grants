@@ -1,0 +1,4 @@
+{:app "a"
+ :grants {:llm/claude {:provider :anthropic}}
+ :tasks {:dev {:grants [:llm/claude]}}
+ :default-task :agent}

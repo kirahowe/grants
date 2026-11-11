@@ -1,0 +1,6 @@
+;; Two names that differ only by a slash and a hyphen stay apart, because a
+;; slash becomes a dot in a URL segment and a name can't contain a dot.
+{:app "a"
+ :grants {:plaid/api {:provider :anthropic}
+          :plaid-api {:provider :anthropic}}
+ :tasks {:dev {:grants [:plaid/api :plaid-api]}}}

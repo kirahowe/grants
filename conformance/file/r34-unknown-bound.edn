@@ -1,0 +1,4 @@
+{:app "a"
+ :grants {:tokens {:provider :wrap
+                   :bound :sandbox}}
+ :tasks {}}

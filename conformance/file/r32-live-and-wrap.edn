@@ -1,0 +1,44 @@
+;; A live grant and a wrap grant. Both builds accept the file. The unsigned
+;; build refuses to start a task that lists a live grant, and says so when
+;; the task is declared, not when the file is read.
+{:app "finance-aggregator"
+
+ :grants
+ {:llm/claude
+  {:provider :anthropic
+   :allow    [[:post "/v1/messages"]
+              [:get  "/v1/models/*"]]}
+
+  :llm/openrouter
+  {:provider :http
+   :host     "openrouter.ai"
+   :bound    :capped
+   :attach   {"authorization" ["Bearer " :key]}
+   :allow    [[:post "/api/v1/chat/completions"]
+              [:get  "/api/v1/credits"]]}
+
+  :plaid/live
+  {:provider :http
+   :host     "production.plaid.com"
+   :bound    :live
+   :attach   {"PLAID-CLIENT-ID" :client-id
+              "PLAID-SECRET"    :secret}
+   :allow    [[:post "/transactions/sync"]
+              [:post "/accounts/get"]]}
+
+  :connections/live
+  {:provider :wrap
+   :bound    :live}}
+
+ :tasks
+ {:dev   {:grants [:llm/openrouter :llm/claude]
+          :env    {"OPENROUTER_BASE_URL" [:llm/openrouter "/api/v1"]
+                   "ANTHROPIC_BASE_URL"  :llm/claude}}
+  :live  {:grants [:plaid/live :connections/live :llm/claude]}
+  :agent {:grants [:llm/claude]
+          :env    {}
+          :egress ["repo1.maven.org" "repo.clojars.org"]}
+  :idle  {:grants []
+          :egress []}}
+
+ :default-task :dev}

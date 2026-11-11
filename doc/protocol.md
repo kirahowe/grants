@@ -33,17 +33,23 @@ the same test cases.
 The file is read with a strict subset of EDN, by a reader written for it and
 not by a general EDN reader.
 
-- UTF-8, with no byte-order mark. At most 256 KiB. Nested at most 16 deep,
-  counting the top-level map as 1.
+- UTF-8, with no byte-order mark. At most 256 KiB. Maps and vectors are
+  nested at most 16 deep, counting the top-level map as 1.
+- The only control characters allowed are tab, line feed, and a carriage
+  return directly before a line feed. That holds inside strings and comments
+  too.
 - Whitespace is space, tab, line feed, carriage return, and comma. A `;`
   starts a comment that runs to the end of the line.
 - The file is exactly one map, followed only by whitespace and comments.
 - A value is a map, a vector, a string, or a keyword. Nothing else.
-- A string may use the escapes `\"`, `\\`, `\n`, `\t`, `\r`, and `\uXXXX`.
-  An escaped or raw lone surrogate is an error.
+- A string closes on the line it opens on and holds no raw tab. It may use
+  the escapes `\"`, `\\`, `\n`, `\t`, `\r`, and `\uXXXX`. Two `\u`
+  escapes may spell a surrogate pair. An escaped or raw lone surrogate is an
+  error.
 - A keyword is `:name` or `:namespace/name`, where each part matches
   `[a-z][a-z0-9-]{0,62}`.
-- A map with the same key twice is an error.
+- A map's keys are strings and keywords. A map with the same key twice is an
+  error.
 
 Numbers, booleans, `nil`, symbols, sets, lists, characters, tagged values,
 metadata, `#_`, and namespaced-map syntax are all errors.
@@ -55,6 +61,11 @@ metadata, ignores a second top-level form, and accepts `:a:b`. The one Go EDN
 library accepts a map with a duplicate key and keeps the last value, where
 `clojure.edn` refuses it. A reviewer could read one `:host` while the daemon
 enforced another. With the subset, a file means one thing or is refused.
+
+The rule on control characters is there for the reviewer too. A terminal
+acts on them: a carriage return on its own moves the cursor back to the
+start of the line, and an escape sequence can erase one. Either would let
+text later in the file overwrite what a reviewer saw of an earlier part.
 
 ### 1.2 Schema
 
@@ -81,8 +92,9 @@ Every grant has `:provider`. The rest depends on it:
 | `:wrap`      | `:bound`. Required                                   |
 
 - `:host` is a lowercase DNS name: at least two labels, each of 1 to 63
-  letters, digits, and hyphens, 253 characters in all, with no trailing dot
-  and a last label that isn't all digits. An IP address in any notation, and
+  letters, digits, and hyphens, 253 characters in all, with no trailing dot.
+  The last label can't be one a resolver would read as a number: all digits,
+  or `0x` followed by hex digits. An IP address in any notation, and
   `localhost`, are errors.
 - `:bound` is `:test`, `:capped`, `:read-only`, or `:live`.
 - `:attach` is a map from a header name to a template. A header name is a
@@ -91,7 +103,8 @@ Every grant has `:provider`. The rest depends on it:
   `transfer-encoding`, `connection`, `upgrade`, `te`, `trailer`, `keep-alive`,
   `expect`, and any name starting with `proxy-` or `grants-` are errors. A
   template is a slot keyword, or a vector of strings and slot keywords that
-  contains at least one slot.
+  contains at least one slot. A string in a template holds printable ASCII
+  only, so a template can't add a line to a request.
 - `:allow` is a vector of rules. A rule is a vector of a method keyword and a
   path pattern ([3.5](#35-what-allow-matches)). A rule with a third element
   is an error. That place is reserved for rules on request bodies.
@@ -109,7 +122,9 @@ A variable name matches `[A-Za-z_][A-Za-z0-9_]*` and may not start with
 [3.4](#34-the-request-target).
 
 A file that is refused is refused with a reason code and a line number.
-[vectors.md](vectors.md) lists the codes.
+[vectors.md](vectors.md) lists the codes. The line is the one the offending
+form starts on. The grammar is checked over the whole file before the
+schema, so a file that breaks both is refused for the grammar.
 
 ### 1.3 Canonical form and hash
 
@@ -121,10 +136,18 @@ The issuer approves a file by the hash of its canonical form:
    `{"slot": "secret"}`, so a slot can't be confused with a literal string.
    Header names are kept as written.
 3. Sort the vectors whose order has no meaning: a task's `:grants`, a task's
-   `:egress`, and every `:allow`.
+   `:egress`, and every `:allow`. Names and hosts sort by their bytes. Rules
+   sort by method, then by pattern.
 4. Serialise with RFC 8785, which fixes key order, spacing, and string
    escaping.
-5. The hash is `g1:` followed by the base64url SHA-256 of those bytes.
+5. The hash is `g1:` followed by the base64url SHA-256 of those bytes, with
+   no padding.
+
+Apart from the sorting, the JSON mirrors the file as written. A template
+written as a lone slot stays a lone object, and one written as a vector
+stays an array. An empty `:env` or `:egress` is kept. So two spellings of
+the same access hash differently, and changing one for the other asks for
+approval again.
 
 Comments, whitespace, key order, and the order of rules don't affect the
 hash. Built-in provider lists aren't expanded into it, so the canonical form
