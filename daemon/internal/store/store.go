@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/kirahowe/grants/daemon/internal/providers/anthropic"
@@ -141,6 +142,43 @@ func (s *Store) save() error {
 		return err
 	}
 	return replace(s.path("state.json"), append(raw, '\n'))
+}
+
+// Sealed returns the stored record of one sealed value, or fs.ErrNotExist.
+// segment is the grant's name as a gateway URL writes it, such as
+// "plaid.sandbox".
+func (s *Store) Sealed(app, segment, slot string) ([]byte, error) {
+	path, err := s.sealedPath(app, segment, slot)
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
+}
+
+// PutSealed writes the record of one sealed value.
+func (s *Store) PutSealed(app, segment, slot string, record []byte) error {
+	path, err := s.sealedPath(app, segment, slot)
+	if err != nil {
+		return err
+	}
+	for _, dir := range []string{s.path("sealed"), filepath.Dir(path)} {
+		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+	}
+	return replace(path, record)
+}
+
+// sealedPath is sealed/<app>/<segment>.<slot>.json. The names come from a
+// file the reader accepted, which leaves them no way to hold a slash. They
+// are checked again here because they become a path.
+func (s *Store) sealedPath(app, segment, slot string) (string, error) {
+	for _, name := range []string{app, segment, slot} {
+		if name == "" || name[0] == '.' || strings.ContainsAny(name, "/\\\x00") {
+			return "", fmt.Errorf("%q can't be part of a sealed value's path", name)
+		}
+	}
+	return filepath.Join(s.dir, "sealed", app, segment+"."+slot+".json"), nil
 }
 
 // Key returns a key's stored form, or fs.ErrNotExist.

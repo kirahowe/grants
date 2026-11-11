@@ -94,6 +94,39 @@ func canonicalTemplate(h Header) any {
 	return parts
 }
 
+// Slots returns the names of the grant's slots, in the order they first
+// appear in :attach. Each one is a secret the grant needs sealed.
+func (g *Grant) Slots() []string {
+	var slots []string
+	for _, h := range g.Attach {
+		for _, p := range h.Template {
+			if p.IsSlot() && !slices.Contains(slots, p.Slot) {
+				slots = append(slots, p.Slot)
+			}
+		}
+	}
+	return slots
+}
+
+// Uses returns every header the slot appears in, with its template, as the
+// canonical form writes them: [["PLAID-SECRET",{"slot":"secret"}]]. The
+// headers are in the order of their names' bytes. A sealed record keeps
+// this, and a value is used only while the file still says the same.
+func (g *Grant) Uses(slot string) []byte {
+	uses := []any{}
+	for _, h := range g.Attach {
+		if slices.ContainsFunc(h.Template, func(p Part) bool { return p.Slot == slot }) {
+			uses = append(uses, []any{h.Name, canonicalTemplate(h)})
+		}
+	}
+	slices.SortFunc(uses, func(a, b any) int {
+		return cmp.Compare(a.([]any)[0].(string), b.([]any)[0].(string))
+	})
+	var b bytes.Buffer
+	writeJCS(&b, uses)
+	return b.Bytes()
+}
+
 // canonicalAllow sorts rules by method and then by pattern, comparing bytes.
 func canonicalAllow(rules []Rule) []any {
 	sorted := slices.Clone(rules)

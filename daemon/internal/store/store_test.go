@@ -112,6 +112,47 @@ func TestModes(t *testing.T) {
 	}
 }
 
+func TestSealedRecords(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "grants"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Sealed("shop", "plaid.sandbox", "secret"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a record that was never stored: %v", err)
+	}
+	if err := s.PutSealed("shop", "plaid.sandbox", "secret", []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutSealed("shop", "plaid.sandbox", "secret", []byte("two")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Sealed("shop", "plaid.sandbox", "secret"); err != nil || string(got) != "two" {
+		t.Errorf("read back %q, %v", got, err)
+	}
+	for path, want := range map[string]fs.FileMode{
+		filepath.Join(s.Dir(), "sealed"):                                      0o700,
+		filepath.Join(s.Dir(), "sealed", "shop"):                              0o700,
+		filepath.Join(s.Dir(), "sealed", "shop", "plaid.sandbox.secret.json"): 0o600,
+	} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("%s has mode %o, want %o", path, got, want)
+		}
+	}
+	// A name that would leave the directory is refused, whatever it's for.
+	for _, name := range []string{"", "..", "a/b", ".hidden", `a\b`} {
+		if err := s.PutSealed(name, "g", "slot", []byte("x")); err == nil {
+			t.Errorf("stored a record for the application %q", name)
+		}
+		if _, err := s.Sealed("shop", "g", name); err == nil || errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("read a record for the slot %q: %v", name, err)
+		}
+	}
+}
+
 func TestOpenRefusesStateItCantRead(t *testing.T) {
 	for name, content := range map[string]string{
 		"not JSON":          `{`,
