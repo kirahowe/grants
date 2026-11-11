@@ -2,9 +2,10 @@
 
 Status: draft, 2026-11-11. The cases for reading the file and for requests
 to the gateway are fixtures under [conformance](../conformance/), and the
-daemon's tests run them. The task cases T1 to T9 and the provider cases S5
-to S10 are tests in the daemon, named by their numbers. The cases that need
-a sealed key, an approval, or a session port wait for the code they test.
+daemon's tests run them. The task cases T1 to T9, the provider cases S1 to
+S10, and the value cases V1 to V7 are tests in the daemon, named by their
+numbers. The cases that need an approval or a session port wait for the
+code they test.
 
 These cases pin down the places in [protocol.md](protocol.md) where a small
 difference in reading would be a hole: reading `grants.edn`, and deciding
@@ -68,6 +69,9 @@ fixtures pin it.
 | R33 | A carriage return with no line feed after it, or an escape character inside a comment | `bad_encoding` | A terminal acts on both, so later text can overwrite what a reviewer saw |
 | R34 | `:provider :stripe`, or `:bound :sandbox` | `wrong_type` | |
 | R35 | `:attach {"x-key" ["Bearer " :key "\r\nx-evil: 1"]}` | `bad_template` | |
+| R36 | Grants with `:provider :value` and a bound, listed in a task and named in its `:env` | Accepted | |
+| R37 | A `:value` grant with no `:bound`, or with a `:host` | `missing_key`, `unknown_key` | |
+| R38 | `:env {"DATABASE_URL" [:database-url "/app"]}`, a suffix on a `:value` grant | `bad_suffix` | |
 
 Hashes:
 
@@ -210,6 +214,21 @@ segment `g` is a ready grant with host `api.example.com`, the request's
 | S8 | Ten requests arrive with no credential in hand | One exchange |
 | S9 | The host resolves to `10.0.0.5` or `127.0.0.1` | 502 `upstream_unreachable` |
 | S10 | The provider's certificate doesn't verify | 502 `upstream_tls` |
+
+### Values a task reads
+
+`V` is a ready `:value` grant the task lists, and `PV` stands for
+`/t/TOK/V`. These are tests in the daemon, named by their numbers.
+
+| # | Case | Expected |
+| --- | --- | --- |
+| V1 | `GET PV/value` | 200 `{"value": "..."}` with `Cache-Control: no-store`. Nothing is forwarded |
+| V2 | `POST PV/value`, `HEAD PV/value`, `GET PV`, `GET PV/other`, or `GET PV/value/more` | 403 `operation_not_allowed` |
+| V3 | `GET PV/value` when nothing is sealed | 409 `not_sealed`, with the command to run |
+| V4 | `GET /t/TOK/W/value`, where `W` is a `:value` grant the task doesn't list | 403 `grant_not_in_task` |
+| V5 | `GET PV/value` with `Origin`, or with `Sec-Fetch-Site` | 403 `browser_request` |
+| V6 | `GET /t/TOK` | The grant is listed with `"kind": "value"`, and the description doesn't hold the value |
+| V7 | A value sealed for an `:http` grant, after the file changes the grant to `:value`, and the other way round | 409 `binding_mismatch` |
 
 ### Session ports
 

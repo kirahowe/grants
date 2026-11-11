@@ -92,7 +92,13 @@ Every grant has `:provider`. The rest depends on it:
 | ------------ | ---------------------------------------------------- |
 | `:anthropic` | `:allow`, optional                                   |
 | `:http`      | `:host`, `:bound`, `:attach`, `:allow`. All required |
+| `:value`     | `:bound`. Required                                   |
 | `:wrap`      | `:bound`. Required                                   |
+
+An `:http` grant is a key the gateway attaches to requests, and the task
+never holds it. A `:value` grant is a secret the task reads, for everything
+that isn't a header on an HTTPS request: a database URL, a webhook's signing
+secret, a key an SDK signs with ([3.13](#313-values-a-task-reads)).
 
 - `:host` is a lowercase DNS name: at least two labels, each of 1 to 63
   letters, digits, and hyphens, 253 characters in all, with no trailing dot.
@@ -117,7 +123,7 @@ A task has these keys:
 | Key       | Value                                                                              |
 | --------- | ---------------------------------------------------------------------------------- |
 | `:grants` | A vector of grant names from this file. Required                                   |
-| `:env`    | A map from a variable name to a grant in this task, or to a vector of such a grant and a path suffix such as `"/v1"` |
+| `:env`    | A map from a variable name to a grant in this task, or to a vector of such a grant and a path suffix such as `"/v1"`. A `:value` grant takes no suffix |
 | `:egress` | A vector of host names, following the `:host` rule                                 |
 
 A variable name matches `[A-Za-z_][A-Za-z0-9_]*` and may not start with
@@ -248,6 +254,20 @@ to the placeholder, unless the file sets that variable itself. An SDK that
 has a base URL and no key would otherwise go looking for a real one.
 `grants run` sets these and `GRANTS_TASK_URL`. The library ignores `env`.
 
+A variable that points at a `:value` grant is set to the value itself. This
+is the one place a secret crosses the control socket to a task. If the
+grant isn't ready, the variable is left out of `env` and listed in `unset`
+with the reason:
+
+```
+"unset": [{"name": "DATABASE_URL", "grant": "database-url",
+           "problem": {"code": "not_sealed", "message": "..."}}]
+```
+
+`grants run` prints each of those and starts the command anyway, because a
+grant that isn't ready doesn't stop its task. A reply with nothing unset has
+no `unset`.
+
 The task exists for as long as this connection stays open. A connection holds
 at most one task, and a second `declare` on it is an error. When the
 connection closes for any reason, the task ends: the gateway refuses its
@@ -332,15 +352,18 @@ reads the application's name from the file there, as `declare` does.
 `status` says what each grant is as well as whether it's ready: its
 provider, and for a sealed grant its host, its bound, and its slots, each
 with the headers its value goes in. The slots are in the order they first
-appear in `:attach`. The owner's commands use this to ask for the right
-values, so they never read the file themselves.
+appear in `:attach`. A `:value` grant has one slot, named `value`, with no
+headers. The owner's commands use this to ask for the right values, so they
+never read the file themselves.
 
 `seal` takes a value for every slot of the grant, and stores none of them
-unless it accepts them all. A value is 1 to 8192 bytes of printable ASCII
-with no space at either end, so it can't add a line to a request. A grant
-with nothing to seal, a slot left out, and a slot the grant doesn't have are
-each `bad_request`. A grant with `:bound :live` is `unsupported` in the
-unsigned build. The daemon never writes a value to its log.
+unless it accepts them all. For an `:http` grant a value is 1 to 8192 bytes
+of printable ASCII with no space at either end, so it can't add a line to a
+request. For a `:value` grant it is 1 byte to 64 KiB of UTF-8 text with no
+NUL character, and may hold several lines. A grant with nothing to seal, a
+slot left out, and a slot the grant doesn't have are each `bad_request`. A
+grant with `:bound :live` is `unsupported` in the unsigned build. The daemon
+never writes a value to its log.
 
 The first `issuer` request on a machine chooses the issuer's URL: the one in
 `url` if the request has it, and otherwise a name under
@@ -352,7 +375,9 @@ the terminal. `grants seal` prints what it's about to seal for (the host,
 the header, and the bound), reads each value from the terminal without echo,
 and sends it in the request. When its input isn't a terminal it reads the
 values from there instead: all of it for a grant with one slot, and one line
-for each slot otherwise. In the signed build both happen in the issuer's
+for each slot otherwise. It takes surrounding whitespace off a key for an
+`:http` grant. A `:value` grant's value is kept as given, apart from the one
+line break that ends the input. In the signed build both happen in the issuer's
 own window: the requests carry no values, and the reply comes after the
 owner has acted there.
 
@@ -421,8 +446,14 @@ grants can't share a segment.
                "PLAID-SECRET": "grants-placeholder"},
    "ready": false,
    "problem": {"code": "not_sealed",
-               "message": "no value sealed for :plaid/sandbox on this machine. Run: grants seal :plaid/sandbox"}}]}
+               "message": "no value sealed for :plaid/sandbox on this machine. Run: grants seal :plaid/sandbox"}},
+  {"name": "database-url", "segment": "database-url", "kind": "value",
+   "bound": "test", "headers": {}, "ready": true}]}
 ```
+
+`kind` is `http` for a grant whose requests go through the gateway, `value`
+for one whose value the task reads, and `wrap`. The description never holds
+a value.
 
 The library takes a task URL from `GRANTS_TASK_URL` or from `declare`, makes
 this one request, and builds every reference from the answer. It uses the
@@ -577,7 +608,8 @@ first failure:
 5. The token.
 6. That the task lists the grant.
 7. That the grant is ready.
-8. `:allow`.
+8. `:allow`. A `:value` grant has no rules. It answers the one request in
+   [3.13](#313-values-a-task-reads), and any other is refused the same way.
 
 A request the parser itself refuses, such as two different `Content-Length`
 headers, gets the parser's bare 400 or 501. Every later refusal is the
@@ -627,7 +659,7 @@ from the provider passes through unchanged and never carries the header.
 | 400    | `bad_header`             | [3.6](#36-request-headers)                             | No          |
 | 401    | `task_token_invalid`     | Unknown token, or its task has ended                   | No          |
 | 403    | `grant_not_in_task`      | The segment isn't a grant of this task                 | No          |
-| 403    | `operation_not_allowed`  | No `:allow` rule matched                               | No          |
+| 403    | `operation_not_allowed`  | No `:allow` rule matched, or a request to a `:value` grant other than the one it answers | No |
 | 403    | `bad_host`               | [3.7](#37-who-may-call)                                | No          |
 | 403    | `browser_request`        | [3.7](#37-who-may-call)                                | No          |
 | 403    | `egress_not_allowed`     | [3.11](#311-session-ports)                             | No          |
@@ -649,13 +681,16 @@ A sealed value is stored with a record of what it was sealed for:
 
 ```json
 {"v": 1, "app": "finance-aggregator", "grant": "plaid/sandbox",
- "slot": "secret", "host": "sandbox.plaid.com", "bound": "test",
+ "slot": "secret", "kind": "http", "host": "sandbox.plaid.com", "bound": "test",
  "attach": [["PLAID-SECRET", {"slot": "secret"}]],
  "key": "<id of the sealing key>", "sealed": "<ciphertext>"}
 ```
 
-`attach` lists every header the slot appears in, with its template, written
-as in the canonical form and ordered by the headers' names.
+`kind` is how the value is used: `http` for one the gateway attaches, and
+`value` for one a task reads. `attach` lists every header the slot appears
+in, with its template, written as in the canonical form and ordered by the
+headers' names. A `:value` grant's record has no `host` and an empty
+`attach`.
 
 The value is encrypted to the issuer's sealing key with HPKE (RFC 9180):
 the key agreement is over P-256 with HKDF-SHA-256, the key schedule uses
@@ -665,8 +700,8 @@ ciphertext, in unpadded base64url. Sealing needs only the public half of
 the sealing key. Opening needs the key itself, which is in the enclave.
 
 Every other field of the record is HPKE's `info`: the text `grants seal v1`,
-then the application, the grant, the slot, the host, the bound, `attach` as
-stored, and `key`, each with its length before it as four bytes. So a
+then the application, the grant, the slot, the kind, the host, the bound,
+`attach` as stored, and `key`, each with its length before it as four bytes. So a
 record can't be edited to say something else. An edited record doesn't
 open.
 
@@ -674,10 +709,12 @@ open.
 A record sealed to a key this machine doesn't have, a record that can't be
 read, and a record that doesn't open are all `not_sealed`.
 
-Before the gateway uses a value, it compares the record with the approved
-file. If the host, the bound, or any header and template the slot appears in
-has changed, the grant isn't ready, with `binding_mismatch`, and the owner
-seals the value again. The message says which of them changed.
+Before the issuer uses a value, it compares the record with the approved
+file. If the kind, the host, the bound, or any header and template the slot
+appears in has changed, the grant isn't ready, with `binding_mismatch`, and
+the owner seals the value again. The message says which of them changed.
+The kind is part of this so that a key the gateway attaches can't be turned
+into one a task may read by editing the file.
 
 The record is read and compared for every request, so a value that is sealed
 again, or a record that is removed, takes effect at the next one. The value
@@ -728,6 +765,26 @@ optional and is authenticated with the data, so an application can tie a blob
 to the row it belongs to, and a blob moved to another row won't open. It
 protects against a swap by someone who can edit the stored data. It hides
 nothing from a task that holds the grant, which can pass any context.
+
+### 3.13 Values a task reads
+
+A `:value` grant has one request on its segment:
+
+```
+GET /t/<token>/<segment>/value     -> {"value": "<the secret>"}
+```
+
+The answer has `Content-Type: application/json` and `Cache-Control:
+no-store`. Every check in [3.8](#38-the-order-of-checks-and-what-a-request-costs)
+up to readiness applies, so the request has to come from loopback with the
+task's token, carry no `Origin` or `Sec-Fetch-Site`, and name a grant the
+task lists. Any other method or path on the segment is refused with
+`operation_not_allowed`. Nothing is forwarded, and the gateway's log records
+that a value was given and never the value.
+
+This is the one kind of grant whose task holds what was sealed. The library
+asks for the value at each deref and doesn't keep it. A launcher gets the
+same value in `env` ([2.3](#23-becoming-a-task)).
 
 ## 4. The identity token
 
