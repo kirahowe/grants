@@ -26,10 +26,10 @@ start.
 
 ## 1. The file
 
-In the first version only the daemon reads `grants.edn`. The Clojure library
-finds the file's directory and asks the daemon for everything else. A second
-reader comes with production, where there is no daemon, and it has to pass
-the same test cases.
+Only the daemon reads `grants.edn`. The Clojure library finds the file's
+directory and asks the daemon for everything else. The direction chosen for
+production is to run the same binary there, which keeps it at one reader. A
+second reader, if one is ever written, has to pass the same test cases.
 
 ### 1.1 Grammar
 

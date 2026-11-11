@@ -8,9 +8,98 @@ way their owner runs coding agents. Two of the applications exist and hold
 real secrets today, and the third is about to start. This document takes each
 one from what it does now to what it would do under grants.
 
+It starts with a fourth case that is nobody's application in particular: a
+small service with a `.env`. If grants costs more than the `.env` there,
+the other cases don't get a chance.
+
 The two existing applications were read in full on 2026-11-11, and this
 version corrects an earlier one that had guessed at several details.
 [checks.md](checks.md) records what was read and what is still unverified.
+
+## A new application with a `.env`
+
+A small web service, in any language, that reads its settings from the
+environment and keeps them in a `.env`.
+
+### What it holds today
+
+```
+PORT=3000
+DATABASE_URL=postgres://app:...@localhost/shop_dev
+SESSION_SECRET=...
+STRIPE_SECRET_KEY=sk_test_...
+STRIPE_WEBHOOK_SECRET=whsec_...
+MAIL_API_KEY=...
+```
+
+The file is in the clear in the project's directory, so whatever reads the
+directory reads every line: the application, a dependency's install
+script, a coding agent. The mail key here is the provider's only kind, with
+no test mode and no cap.
+
+### Starting
+
+The owner runs `grants init` in the project. It finds the `.env` and asks
+one thing about each variable: what limits the secret at its provider, or
+skip it. `PORT` is skipped. The database URL, the session secret, and the
+two Stripe test values are `:test`. The mail key is `:live`.
+
+```clojure
+;; grants.edn, as init writes it
+{:app "shop"
+
+ :grants
+ {:database-url          {:provider :value :bound :test}
+  :session-secret        {:provider :value :bound :test}
+  :stripe-secret-key     {:provider :value :bound :test}
+  :stripe-webhook-secret {:provider :value :bound :test}}
+
+ :env
+ {"DATABASE_URL"          :database-url
+  "SESSION_SECRET"        :session-secret
+  "STRIPE_SECRET_KEY"     :stripe-secret-key
+  "STRIPE_WEBHOOK_SECRET" :stripe-webhook-secret}}
+```
+
+The four values are sealed straight from the `.env`. Nothing is typed again,
+and no provider's console is opened. `init` says that the mail key stays in
+the `.env`, because the unsigned build can't hold a live key, and that
+`PORT` was skipped.
+
+### A day of work
+
+`grants run -- npm run dev` in place of `npm run dev`. The application's
+code doesn't change: it reads the same four variables. Once it works, the
+owner deletes those four lines from the `.env`. What is left there is
+`PORT`, which was never a secret, and the mail key.
+
+### Moving a key behind the gateway
+
+A value grant is where a secret starts, and three of these four stay
+there. A database driver needs the URL. A webhook handler checks signatures
+with the signing secret. The session secret is the application's own and
+has no provider.
+
+The Stripe key travels in a request header, which is what the gateway is
+for. Whether it can move depends on the SDK. stripe-node takes a host, a
+port, and a protocol, with no path, so it can't be pointed at a task's URL
+at the gateway, and its key stays a value. An application that calls an API
+with its own HTTP client can move at once: the key becomes an `:http` grant
+with the calls it makes under `:allow`, the client is given the base URL
+from its variable, and the application no longer holds that key.
+
+### What stays exposed
+
+- The running application holds four secrets, and so does anything that can
+  read its memory or its environment. All four are bounded, which is what
+  the file records.
+- The mail key is in the `.env` exactly as before. Open question 7 in the
+  design is about that.
+- Until the owner deletes the lines, each sealed value is also still in the
+  `.env`.
+- Anything running as the developer outside a sandbox can declare the task
+  and be given the values. A copy of the disk can't open them, and a
+  sandboxed agent whose task doesn't list them can't get them.
 
 ## finance-aggregator
 
@@ -63,7 +152,7 @@ without the Plaid secret.
 The first stage needs only the unsigned build. It moves the Anthropic key to
 a federated grant and puts the Plaid sandbox credentials, which the tests
 use, behind the gateway. The live Plaid key and the database key stay in the
-age store.
+age store. Both are live, so a value grant doesn't change that.
 
 The second stage needs the signed build. It moves the live Plaid key and the
 stored bank credentials, and deletes the age store.
@@ -465,6 +554,11 @@ above is worth doing without it.
 
 | Need | Came from | Where the design answers it |
 | --- | --- | --- |
+| Setup that costs what a `.env` costs, with no change to the code | A new application | `grants init` starting from the `.env`. [Setup](design.md#setup) |
+| A secret that isn't a header on a request: a database URL, a signing secret | A new application | [A secret the task reads](design.md#a-secret-the-task-reads) |
+| An SDK that can't be given a base URL with a path | stripe-node | A value grant, until the SDK can |
+| A file as short as the `.env` it replaces | A new application | A file with no `:tasks`. [What gets committed](design.md#what-gets-committed) |
+| A live key in a `.env`, before the signed build | A new application | Not answered. Open question 7 in the design |
 | A provider with no preset, and a key split across two headers | Plaid, in two applications | [Describing an HTTP API](design.md#describing-an-http-api) |
 | A key with no test mode | OpenRouter | [Bounds](design.md#bounds) |
 | A sandbox key and a live key for one provider, with different rules | finance-aggregator | Two grants. [What gets committed](design.md#what-gets-committed) |

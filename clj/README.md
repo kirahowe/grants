@@ -85,8 +85,8 @@ hold them: a database URL, a webhook signing secret, a private key. In
 
 ```clojure
 ;; grants.edn
-{:grants {:database-url {:provider :value :bound :test}}
- :tasks  {:dev {:grants [:database-url]}}}
+{:app    "shop"
+ :grants {:database-url {:provider :value :bound :test}}}
 ```
 
 The owner puts the value on the machine with `grants seal :database-url`.
@@ -137,7 +137,7 @@ skip when it returns false.
 | Setting | What it does |
 | --- | --- |
 | `GRANTS_TASK_URL` | The task's URL. When it is set, the library uses it and never opens the control socket. `grants run` sets it for the command it starts. |
-| `-Dgrants.task` or `GRANTS_TASK` | The task to declare. Without either, the issuer uses the file's `:default-task`. |
+| `-Dgrants.task` or `GRANTS_TASK` | The task to declare. Without either, the issuer uses the file's `:default-task`, or the one task of a file with no `:tasks`. |
 | `-Dgrants.dir` or `GRANTS_DIR` | The issuer's directory, which holds `control.sock`. The default is `~/Library/Application Support/grants`. |
 
 The system property wins over the environment variable.

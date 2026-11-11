@@ -2,11 +2,12 @@
 
 These are the cases from [doc/vectors.md](../doc/vectors.md) as files. The
 daemon's tests run them against the real reader and the real gateway. A
-second reader of `grants.edn`, when production needs one, has to pass the
-same cases.
+second reader of `grants.edn`, if one is ever written, has to pass the same
+cases.
 
 The cases for reading the file and for requests to the gateway are here. The
-cases for tasks arrive with the code they test.
+cases for tasks, for providers, and for reading a value are tests in the
+daemon, named by their numbers in vectors.md.
 
 ## Reading the file
 

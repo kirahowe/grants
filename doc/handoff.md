@@ -1,33 +1,50 @@
-# Handoff: after the first build session
+# Handoff: after the second build session
 
-Written 2026-11-11, at the end of the session that started the build. These
+Written 2026-11-11, at the end of the second session of the build. These
 notes are for whoever picks the work up next: what exists, what has and
 hasn't been run, what the owner has to do before the next step, and what
 the other documents don't say.
 
 ## Where things stand
 
-The first milestone's code is written. Read [plan.md](plan.md) first: its
-section "How far the build has got" has the state of each part.
+The code for the first two milestones is written. Read [plan.md](plan.md)
+first: its section "How far the build has got" has the state of each part.
+
+The second session changed what the project is for. The owner's words:
+"this is a generic secrets management platform, it should work with any
+third party api or service", and "we need to have an answer for every kind
+of secret, even if not all of them can carry the same guarantees". The aim
+is to replace a `.env` file or the `secrets` library outright. Anthropic's
+federation is one provider's way in, and the documents no longer lead with
+it. The design's section "Replacing the `.env` file" records what followed.
 
 What exists:
 
 - `daemon/`, one Go module with no third-party modules. `internal/edn` and
   `internal/policy` read and check `grants.edn`. `internal/issuer` turns a
-  process into a task and holds its credentials. `internal/gateway` checks
-  and forwards requests. `internal/control` is the control socket.
+  process into a task and holds its credentials. `internal/seal` encrypts a
+  secret to the machine and records what it's for. `internal/gateway`
+  checks and forwards requests. `internal/control` is the control socket.
   `internal/daemon` puts them together, and `cmd/grants` is the command.
 - `daemon/native`, the Swift library for the Secure Enclave, and
   `daemon/packaging/build.sh`, which builds the real binary.
 - `clj/`, the Clojure library.
 - `conformance/`, the cases from [vectors.md](vectors.md) as fixtures.
 
-What has been run: every package's tests, with the race detector. The tests
-use a stand-in for Anthropic, a local TLS server that plays the token
-endpoint and the API. `internal/daemon` has a test that goes the whole way:
-setup over the control socket, a declared task, and a request through the
-gateway. `cmd/grants` builds the command and drives it against a daemon
-started with `--standalone`.
+What has been run: every package's tests. The tests use stand-ins for
+providers, local TLS servers that play Anthropic's token endpoint and API,
+and an API that takes a key. `internal/daemon` has two tests that go the
+whole way. One sets a federated grant up over the control socket and sends
+a request through the gateway. The other seals a key, sends a request that
+carries it, reads a value grant's secret, and does both again after the
+daemon restarts. `cmd/grants` builds the command and drives it against a
+daemon started with `--standalone`, which covers `grants seal` reading from
+a pipe, `grants run` setting a value in the environment, and starting a
+project from a `.env`.
+
+Every Go package's tests pass with the race detector on the tree as it was
+left. Between checkpoints they were run without it, one or two packages at
+a time, because the machine was busy with other sessions.
 
 What has not been run:
 
@@ -35,8 +52,12 @@ What has not been run:
   [spike/anthropic-federation](../spike/anthropic-federation/) was run
   later on 2026-11-11 and passed, with OpenSSL signing the tokens.
   [checks.md](checks.md) has each result.
-- The enclave code. It compiles and links. No key has been made with it.
+- The enclave code. It compiles and links, for the signing key and now for
+  the key that values are sealed to. No key has been made with either.
 - The daemon under launchd, and so `grants init`'s install step.
+- Anything that asks at a real terminal: the hidden prompt of `grants
+  seal`, and the questions `grants init` asks when it starts a project. The
+  tests answer them from a script.
 - The library inside finance-aggregator.
 
 Two builds come out of the same source. `daemon/packaging/build.sh` makes
@@ -61,10 +82,11 @@ session.
    deleted both test workspaces afterwards, so `grants init` needs a new
    one.
 2. Run `daemon/packaging/build.sh check-enclave`. It builds
-   `daemon/build/grants` and runs the one test that makes keys in the
-   Secure Enclave. It keeps nothing: the stored forms are in memory and go
-   when the test exits. If it fails, the fallback in plan.md is the route
-   through Security.framework.
+   `daemon/build/grants` and runs the two tests that make keys in the
+   Secure Enclave: one signs, and one agrees on a secret the way sealing
+   does. They keep nothing: the stored forms are in memory and go when the
+   tests exit. If the first fails, the fallback in plan.md is the route
+   through Security.framework. The second has no fallback written.
 3. In finance-aggregator, add a `grants.edn` (its use case in
    [use-cases.md](use-cases.md) has the file) and run
    `~/code/projects/grants/daemon/build/grants init`. It shows what it will
@@ -75,18 +97,27 @@ session.
    for the four ids.
 4. `grants doctor` should then report `:llm/claude` as ok, and `grants log`
    should show the test exchange.
+5. Try the path a new project takes, in a scratch directory with a `.env`
+   of made-up values: `grants init`, then `grants run -- env`. This is the
+   first time the questions and the hidden prompt meet a real terminal.
+   plan.md lists what to look for under milestone 2.
 
 ### 2. Then, with an agent
 
 1. finance-aggregator's first-stage changes. The table below says where
-   they land.
-2. The rest of milestone 1's "It worked if" list in plan.md. Most of it is
-   observation: a locked screen, a restarted daemon, a one-minute
-   credential, the Console's history.
-3. Make `grants init` do Anthropic's setup itself through the `ant`
-   command. The request bodies in the hand check have now been run as
-   written, and each was accepted.
-4. Milestone 2.
+   they land. Its Plaid sandbox client can now be built from a reference,
+   since sealing exists.
+2. The rest of the "It worked if" lists for milestones 1 and 2 in plan.md.
+   Most of it is observation: a locked screen, a restarted daemon, a
+   one-minute credential, the Console's history.
+3. The same binary in production, when horizon is ready to deploy. The
+   owner chose that direction, and none of it is built.
+4. Presets and a provider-neutral kind for federation, once open questions
+   8 and 9 in the design are answered.
+5. Make `grants init` do Anthropic's setup itself through the `ant`
+   command. The request bodies in the hand check have been run as written,
+   and each was accepted. This is polish for one provider, so it comes
+   after the rest.
 
 ### 3. Decisions waiting on the owner
 
@@ -120,13 +151,34 @@ depends on it:
   It keeps the process's task in a namespace made at run time, which a code
   reload leaves alone.
 
-One choice the build left for the owner. The gateway refuses any request
-with an `Upgrade` header, and the JDK's own HTTP client sends one by default
-on a plain `http` URL, to offer HTTP/2. The library and clj-http are
-unaffected, but an application that uses `java.net.http.HttpClient` or hato
-gets `bad_header` until it asks for HTTP/1.1. The gateway could ignore an
-offer of `h2c` and still refuse every other `Upgrade`. That is safe, because
-the header is never forwarded, and it is one more rule.
+The first session left one choice for the owner: the gateway refused any
+request with an `Upgrade` header, and the JDK's own HTTP client sends one by
+default. The owner took the fix in the second session. The gateway now lets
+through an offer of `h2c` alone and refuses every other `Upgrade`.
+
+Choices the second session made where the documents were silent:
+
+- A value grant's one request is `GET` of `/value` after its segment, and
+  its answer carries `Cache-Control: no-store`.
+- `declare` sends a launcher the secret for each variable that points at a
+  value grant, and lists the variables it couldn't set under `unset`.
+  `grants run` prints those and starts the command anyway.
+- A value is at most 64 KiB of UTF-8 text with no NUL. A key for an `:http`
+  grant is at most 8 KiB of printable ASCII.
+- The one task of a file with no `:tasks` is named `default`.
+- `grants seal` reads from standard input when it isn't a terminal: all of
+  it for one slot, a line for each of several.
+- A sealed record names its key by the SHA-256 of the public point, and a
+  record sealed to another key reports `not_sealed`.
+- `grants init` reaches the daemon before it asks about a new project, and
+  never changes the `.env` it reads.
+- Starting from a `.env` leaves a live secret in the `.env`, because
+  neither build can hold one. Open question 7 in the design asks whether
+  that should change.
+
+Three questions the second session left for the owner are 7, 8, and 9 under
+"Open questions" in the design: live values in the unsigned build, presets
+and a wide `:allow`, and a name for federation that isn't a vendor's.
 
 Design input from horizon. The session working on horizon sent notes on
 2026-11-11, at the owner's request, and the owner wants to discuss them
@@ -171,7 +223,7 @@ Go's linker, pass the Swift library in `CGO_LDFLAGS`, create enclave keys
 "after first unlock", and the Anthropic CLI is `anthropics/tap/ant`. The
 build script does the first three.
 
-What this session learned:
+What the first session learned:
 
 - `encoding/json/v2` refuses a duplicate key by default. An unknown key is
   refused only with `json.RejectUnknownMembers(true)`, and field names
@@ -195,6 +247,34 @@ What this session learned:
   declare a task.
 - A blocking `SocketChannel` has no read timeout. The library closes the
   channel from a timer thread to get one.
+
+What the second session learned:
+
+- Go's standard library has HPKE as `crypto/hpke`, and it takes any
+  `ecdh.KeyExchanger` as the private key. That interface is three methods,
+  so a key in the enclave fits without the library knowing.
+- A terminal in its ordinary mode passes on at most 1024 bytes of a line on
+  macOS, and drops what is pasted past that. `grants seal` refuses a typed
+  value of 1000 bytes or more and says how to pipe it.
+- `encoding/json/v2` matches field names exactly, in tests too. A test
+  struct with no tag for a lower-case key fails with "unknown object member
+  name".
+- Sealed values and provider ids are kept by the application's name, and
+  the name comes from the file. Two test projects that share an `:app` see
+  each other's sealed values. The Clojure tests give each project its own
+  name for that reason, and the threat model lists it as part of gap 17.
+- The fixtures' canonical forms can be checked again with a short Babashka
+  script: read the file with `clojure.edn`, build the JSON, hash it. It
+  reproduced the pinned hash of `r32-live-and-wrap.edn` before it was
+  trusted for the new ones.
+- `go test` served a cached result after a fixture changed. The fixtures
+  are outside the Go module, which is the likely reason. Use `-count=1`
+  after editing one.
+- A subagent given one package and a written contract built `grants seal`
+  and the library's value grants. Both were read line by line before they
+  were committed, and both needed small fixes: a silent cut at 64 KiB of
+  piped input, and an error with no code when something other than the
+  gateway answers.
 
 Where finance-aggregator's first-stage changes land. Paths are under
 `backend/`, and the line numbers are as of 2026-11-11:

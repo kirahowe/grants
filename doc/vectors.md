@@ -11,7 +11,7 @@ These cases pin down the places in [protocol.md](protocol.md) where a small
 difference in reading would be a hole: reading `grants.edn`, and deciding
 what a request to the gateway asks for. They are a fixture directory,
 `conformance/`, that the daemon's tests run. A second reader of the file,
-when production needs one, runs the same fixtures.
+if one is ever written, runs the same fixtures.
 
 The tables give each case in brief. A fixture is a whole file or a whole
 request, with the canonical JSON and hash for a file that is accepted.

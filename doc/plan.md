@@ -1,8 +1,9 @@
 # Plan
 
-Status: 2026-11-11. The first milestone's code is written and passes its
-tests against a stand-in for Anthropic. It hasn't run against Anthropic,
-under launchd, or with a key in the Secure Enclave.
+Status: 2026-11-11. The code for the first two milestones is written and
+passes its tests against stand-ins for providers, with keys held in
+software. It hasn't run against a provider, under launchd, or with a key in
+the Secure Enclave.
 
 This document says what to build first, in what order, and how to tell each
 step worked. It replaces an earlier list of gaps to settle, which a review on
@@ -35,10 +36,18 @@ owner can check it.
 
 ## How far the build has got
 
-Written at the end of the first build session, 2026-11-11.
+Written at the end of the second build session, 2026-11-11.
 
 The code was started without waiting for the Anthropic check. The check was
 run later the same day, and it passed.
+
+The second session came out of a question from the owner: what does setup
+cost a new application next to a `.env`, and how light can it be. The answer
+changed the order of work. The path every provider has, a pasted key, was
+the one not built, so sealed keys came first. The owner then set the aim as
+replacing a `.env` or an encrypted store outright, with an answer for every
+kind of secret, and that brought in the value grant, a shorter file, and
+`grants init` writing the file.
 
 | Part of milestone 1 | State |
 | --- | --- |
@@ -52,15 +61,31 @@ run later the same day, and it passed.
 | The Clojure library | Built, and tested against the real daemon |
 | finance-aggregator's first-stage changes | Not started |
 
+| Part of milestone 2 | State |
+| --- | --- |
+| The enclave key that values are sealed to | Built. It compiles and links, and hasn't been run. A software key stands in for it in every test |
+| The sealed record and its binding | Built. The encryption is HPKE from Go's standard library |
+| `:provider :http` at the issuer and the gateway | Built. A test seals a key over the control socket and sends a request through the gateway to a stand-in |
+| `grants seal`, and `grants init` sealing what isn't sealed | Built. The hidden prompt has never been used at a real terminal |
+| finance-aggregator's Plaid client built from a reference | Not started |
+
+| Added in the second session | State |
+| --- | --- |
+| `:provider :value`, a secret the task reads | Built, in the daemon, the command, and the Clojure library |
+| A file with no `:tasks` | Built |
+| `grants init` starting a project, from its `.env` or by name | Built. Its questions are tested with scripted answers, and never at a real terminal |
+| The gateway ignoring an offer of HTTP/2 | Built, and tested with the JDK's client at its defaults |
+
 Two things need the owner before anything else can be learned, and
 [handoff.md](handoff.md) lists them in order: one run of the enclave test,
 and `grants init` in finance-aggregator. Until then
 none of milestone 1's "It worked if" items that involve a real provider, a
 locked screen, or finance-aggregator has been checked.
 
-The first build is narrower than milestone 1 in one way. An `:http` grant
-reports `unsupported`, because sealing is milestone 2. Its task still
-starts, and the task's other grants work.
+Not built from what the second session planned: presets for well-known
+providers, the same binary in production, and a provider-neutral kind for
+federation. The first and last wait on open questions 8 and 9 in the
+design.
 
 ## Checks only the owner can run
 
@@ -94,13 +119,15 @@ The same run answered four smaller questions:
 ## The first version
 
 The first version is the unsigned build, and it's the first three milestones
-below. It does three things:
+below. It does four things:
 
-1. Replaces an application's Anthropic key with a federated grant, so no
-   long-lived key for Anthropic exists anywhere.
-2. Keeps a provider's test key sealed and behind the gateway, where the
+1. Keeps a provider's bounded key sealed and behind the gateway, where the
    application can use it and can't read it.
-3. Lets a sandboxed agent session use its own task's grants and nothing
+2. Keeps every other bounded secret sealed, and hands it to the tasks that
+   list it, so a project needs no `.env`.
+3. Replaces an application's Anthropic key with a federated grant, so no
+   long-lived key for Anthropic exists anywhere.
+4. Lets a sandboxed agent session use its own task's grants and nothing
    else.
 
 It doesn't touch live keys or stored bank credentials. After it,
@@ -169,6 +196,9 @@ It worked if:
 
 ### 2. Sealed keys
 
+The code is written. What is left is the Plaid client in
+finance-aggregator, and the list of things to see.
+
 Build:
 
 - An enclave key for sealing, `grants seal`, and the sealed record with its
@@ -191,6 +221,17 @@ It worked if:
   a deref of `:plaid/sandbox` says to run `grants seal :plaid/sandbox`.
 - No file under the home directory or the repository holds the sandbox
   secret in the clear. The owner checks by searching for a fragment of it.
+
+And for what the second session added:
+
+- In a scratch project with a `.env`, `grants init` writes a `grants.edn`
+  the owner would commit, seals each value without it being typed, and
+  `grants run -- <command>` starts the program with the variables set.
+- At a real terminal, a pasted value doesn't show, Ctrl-C at the prompt
+  leaves the terminal echoing, and a value over a kilobyte is refused with
+  the command that pipes it in.
+- A value grant's secret is in no file under the issuer's directory in the
+  clear, and a task that doesn't list the grant gets a 403 for it.
 
 ### 3. Agent sessions
 
@@ -278,8 +319,12 @@ It worked if:
 - website-admin's development and eval tasks through `grants run`. Tag
   suggestions work in development, and its two Keychain items are deleted.
 - horizon starts with a `grants.edn` and never has a secrets file.
-- A production resolver, and with it a second reader of the file, when an
-  application is about to deploy.
+- The same binary in production, when an application is about to deploy:
+  the image starts the service through `grants run`, the platform's
+  identity stands where the enclave key does, and the platform's secret
+  store stands where the sealed records do. The owner chose this on
+  2026-11-11 over a resolver in each library. It needs a keystore and a
+  store for each platform, and a Linux build.
 
 Milestones 3 and 4 don't depend on each other. The third costs nothing but
 is a change to how every agent session works. The fourth removes the biggest
@@ -298,6 +343,7 @@ daemon/                       one Go module with no third-party modules
   internal/gateway/           checks, headers, forwarding, the guarded transport
   internal/issuer/            tasks, identity tokens, readiness, credentials
   internal/providers/anthropic/
+  internal/seal/              the sealed record: HPKE, and what a value is bound to
   internal/store/             what's kept on disk, and the log
   internal/daemon/            puts the parts together
   internal/keystore/          an interface, with a software key for tests
@@ -309,8 +355,7 @@ conformance/                  fixtures from vectors.md
 doc/  spike/
 ```
 
-`internal/seal` comes with the second milestone, and the launcher for agent
-sessions with the third.
+The launcher for agent sessions comes with the third milestone.
 
 A bare `go build` makes a development build, which holds its keys in
 software, so every package builds and tests without the enclave. The enclave
@@ -341,6 +386,8 @@ Rules for the build:
 | What an agent session may still do outside its sandbox | Milestone 3 | As little as possible. Keep pushing and `gh` with the owner. A Codex review is the one worth weighing |
 | Where finance-aggregator's live instance runs | Milestone 4 | A separate clone is the arrangement that holds. Staying in the main working copy keeps the REPL on real data and leaves a known hole |
 | The name | Before anything is published | Open |
+| Whether the unsigned build may hold a live value | Before a project with a live secret in its `.env` can drop the file | Open question 7 in the design. Today the answer is no |
+| Presets, and how `:allow` says "any operation" | Before presets are built | Open question 8 in the design |
 
 ## What could change the plan
 

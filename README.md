@@ -1,11 +1,13 @@
 # grants
 
-Short-lived credentials, issued to one task at a time, declared in an
-application's config.
+An application's secrets, declared in a file that holds none of them, and
+given to one task at a time. It is meant to replace a `.env` file or an
+encrypted store.
 
-The first milestone's code is written and passes its tests against a
-stand-in for a provider. It hasn't run against a real provider yet, and no
-application uses it.
+The code for the first two milestones is written and passes its tests
+against stand-ins for providers. The exchange with Anthropic was checked by
+hand. The daemon hasn't run under launchd or with a key in the Secure
+Enclave, and no application uses it.
 
 - [`daemon/`](daemon/) is the issuer and the `grants` command, in Go with a
   small Swift library for the Secure Enclave.
@@ -36,25 +38,52 @@ The documents:
 
 ## The idea
 
-[`secrets`](https://github.com/kirahowe/secrets) keeps an application's
-secrets in an encrypted file that a single age key opens. That one key unlocks
-everything, and any code running as the developer can get at it, including a
-coding agent.
+A `.env` file keeps an application's secrets in the clear, where anything
+that reads the project's directory reads them all.
+[`secrets`](https://github.com/kirahowe/secrets) keeps them in an encrypted
+file that a single age key opens. That one key unlocks everything, and any
+code running as the developer can get at it, including a coding agent.
 
-`grants` doesn't store any values. Instead, the repository holds
-`grants.edn`, which describes the access each task may have. When a task
-runs, a small local issuer, with its keys in the Secure Enclave, proves to
-the provider which task is asking, and the provider issues a credential that
-covers only that task and expires within minutes.
+With `grants` the repository holds `grants.edn`, which names each secret
+and says what kind it is. It holds no values. A small local issuer, with
+its keys in the Secure Enclave, answers for each one when a task runs.
+There are three kinds, and each is the fallback for the one before:
 
-The application reads a grant through its config, using a `#grant` reader
-literal, so no environment variable carries a secret. On a laptop the
-application never holds a credential at all: it sends its requests to a local
-gateway, which attaches the credential and forwards them.
+- **Nothing stored.** The provider trusts the issuer's key. The issuer
+  proves which task is asking, and the provider issues a credential that
+  covers only that task and expires within minutes. Few providers offer this
+  yet.
+- **A key the task uses and never holds.** The provider has only long-lived
+  API keys. One bounded key is sealed on the machine. The application sends
+  its requests to a local gateway, which attaches the key and forwards them.
+  This fits any key that travels in a header on an HTTPS request.
+- **A secret the task reads.** A database URL, a webhook's signing secret, a
+  key an SDK signs with. It is sealed on the machine and handed to the tasks
+  that list it. It promises less than the other two, and the file marks it.
 
-Some providers offer only long-lived API keys. For those, one bounded key is
-sealed on the machine, and only the gateway can use it. The application's own
-stored data, such as a bank token, is wrapped with a key that stays in the
-issuer.
+A Clojure application reads a grant through its config, with a `#grant`
+reader literal. Any other program starts through `grants run`, which sets
+the variables the file names.
+
+The application's own stored data, such as a bank token, is planned to be
+wrapped with a key that stays in the issuer.
+
+## Starting
+
+In a project that has a `.env`:
+
+```
+grants init                  # writes grants.edn from the .env and seals each secret
+grants run -- npm run dev    # starts the application with them set
+```
+
+`init` asks what limits each secret at its provider, and nothing else. The
+`.env` is left as it was, and `init` says which lines to delete once the
+application works without them. [`doc/design.md`](doc/design.md) has the
+rest.
+
+There is no packaged build yet. `daemon/packaging/build.sh` builds the
+command, and [`doc/handoff.md`](doc/handoff.md) says what has and hasn't
+been run.
 
 `grants` is a working title.

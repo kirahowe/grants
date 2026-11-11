@@ -132,7 +132,10 @@ of this was tested directly.
 | Node's `fetch` sends `Origin` to a local server | No. It sends `Sec-Fetch-Mode` only | Tested |
 | stripe-node accepts a base URL with a path | False. It takes a host, a port, and a protocol | Read |
 | Babashka can open a Unix socket | Yes | Tested |
-| A JVM's own HTTP client sends nothing the gateway refuses | False by default. For a plain `http` URL, `java.net.http.HttpClient` offers an upgrade to HTTP/2 with an `Upgrade` header, and the gateway refuses that header. Told to use HTTP/1.1, it works. clj-http, which finance-aggregator uses, never offers the upgrade | Tested with the Clojure library's client against the built gateway. clj-http read, not run |
+| A JVM's own HTTP client sends nothing the gateway refuses | It did. For a plain `http` URL, `java.net.http.HttpClient` offers an upgrade to HTTP/2 with an `Upgrade` header, and the gateway refused that header. The gateway now ignores an offer of `h2c` alone, and the client gets its answer in HTTP/1.1 with no setting. clj-http, which finance-aggregator uses, never offers the upgrade | Tested with a JDK client at its defaults against the built gateway, in the Clojure library's tests. clj-http read, not run |
+| Go's standard library can seal to a key held in hardware | Yes. `crypto/hpke` implements RFC 9180 and takes an `ecdh.KeyExchanger` as the private key, which is three methods | Built, and tested with a software key. The enclave's side of it compiles and links and hasn't been run |
+| A terminal passes on a pasted line of any length | False on macOS. A line in the ordinary mode stops at 1024 bytes | Read, in the SDK's `sys/syslimits.h`. Not tried with a long paste |
+| The reader's canonical forms agree with a second implementation | Yes, for the accepted fixtures added on 2026-11-11. A Babashka script read each with `clojure.edn` and wrote the JSON itself. It gave the pinned hash for an older fixture first | Tested |
 
 ## The applications
 

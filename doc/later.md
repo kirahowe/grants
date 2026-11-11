@@ -94,11 +94,50 @@ SSH keys on a Mac.
 
 ## Tools that need a real credential
 
-A tool that reads a credential only from an environment variable, or only
-from a file, can't use the gateway. `grants run <task> -- <command>` could
-set a real credential for one child process. That puts the credential in the
-environment of every descendant, where other processes of the same user may
-read it, so it would be a named exception and say so each time it's used.
+A tool that reads a credential only from an environment variable can't use
+the gateway. That case is built now: a value grant, with its variable named
+in `:env`, and `grants run` sets it. The [design](design.md) says what it
+gives up.
+
+A tool that reads a credential only from a file is still not covered. `psql`
+with a client certificate is one, and so is anything that wants a service
+account's key file by path. It would need a file that lasts only as long as
+the task, kept in a directory the issuer owns and a sandbox can't read. A
+value grant's secret can hold the file's contents today, and the
+application has to write the file itself.
+
+## Presets for providers
+
+A grant for a well-known provider could be one line, `{:provider :stripe
+:bound :test}`, with the host and the header coming from a table that ships
+with the issuer. The same table could name the variables the provider's SDK
+reads, so `grants run` would set them with no `:env`. The built-in rules for
+Anthropic are already a preset of this kind, written in code.
+
+Two things hold it up. A preset is only as good as its facts, and each
+provider's host, header, and SDK variables have to be checked before they
+ship. And a large API can't be covered by a list of operations: `:allow`
+matches one segment with `*` and has no way to say "everything under this
+path". A preset would need a wider wildcard, or a way to write "any
+operation" that a reviewer sees. Open question 8 in the design has this.
+
+What would bring it back: an answer to that question.
+
+## Federation for any provider
+
+`:provider :anthropic` is the only federated kind. Underneath it is a
+standard exchange: the issuer signs a short token, and the provider's token
+endpoint trades it for a credential. A provider-neutral kind would give the
+token endpoint, the audience, and how the credential is attached as data,
+and Anthropic would be a preset over it. OpenAI documents the same exchange
+with more conditions, and [prior-art.md](prior-art.md) lists what is
+confirmed.
+
+The daemon's `register` operation, its stored ids, and its messages are
+shaped for Anthropic's four ids. Each of those would become a map the
+provider's entry describes.
+
+What would bring it back: a second provider that accepts a laptop's issuer.
 
 ## Budgets and rules on request bodies
 
@@ -151,6 +190,14 @@ A grant that can't federate on its target reads the platform's secret store.
 Each slot maps to one secret, named after the grant and the slot. A Worker
 runs TypeScript and has no identity to federate with, so the library has no
 part in it, and `grants.edn` would only list the secrets the Worker needs.
+
+On 2026-11-11 the owner chose to run the same binary in production in place
+of a resolver in each library. The image starts the service through
+`grants run`. A keystore for the platform's identity stands where the
+enclave's does, and a store that reads the platform's secrets stands where
+the sealed records are. The gateway and the issuer already reach both
+through interfaces. Where the table says "the library exchanges the token",
+read "the issuer does". A value grant maps onto a platform secret directly.
 
 Three things the review settled for when this is built:
 

@@ -1,8 +1,8 @@
 # Threat model
 
-Status: draft, 2026-11-11. The first milestone's code is written and has
-only run against a stand-in for a provider, so every protection described
-here is still a design intention. The [design](design.md) describes the
+Status: draft, 2026-11-11. The code for the first two milestones is written
+and has only run against stand-ins for providers, with keys held in
+software, so every protection described here is still a design intention. The [design](design.md) describes the
 mechanism. This document covers what the design protects, where its
 boundaries are, and what it leaves exposed.
 
@@ -17,6 +17,7 @@ evidence.
 | The owner's console login at each provider | With the owner: a passkey or hardware key | Nothing in this tool. It's the root of trust |
 | Issuer signing key | The Secure Enclave | Hardware. It can't be exported. Who may use it depends on the build |
 | Sealed keys with a bound | The laptop's disk, encrypted to an enclave key | They open only on this machine. In the signed build, only the issuer can open them. Each carries a bound at its provider: test mode, a spend cap, or read-only |
+| Sealed values a task reads, with a bound | The laptop's disk, encrypted to an enclave key. While a task that lists one runs, also that task's memory, and its environment if a launcher started it | At rest, the same as a sealed key. In use, nothing: the task holds it. Each carries a bound, as a sealed key does |
 | Sealed live keys (signed build only) | The laptop's disk, encrypted to an enclave key that needs a fingerprint | The same, plus a fingerprint each time a task that uses one starts |
 | Wrapping keys for application data (signed build only) | The laptop's disk, sealed like any other value | The same as a sealed key with the same bound. A task gets `wrap` and `unwrap`, never the key |
 | Wrapped application data, such as bank tokens | The application's database and its backups | Copies open only through the issuer on the machine that wrapped them. On that machine, any task that lists the grant opens all of it |
@@ -191,13 +192,16 @@ level closes.
 
 ## What a thief gains
 
-On a laptop no task holds a provider credential, so what a thief gains
-depends on which kind of grant it is and where the thief is standing.
+On a laptop a task holds a secret only where its grant is a value grant. No
+task holds a credential from an exchange or a provider's key. So what a
+thief gains depends on which kind of grant it is and where the thief is
+standing.
 
 | Grant | Takes a copy of the disk | Runs inside a sandbox | Runs as the developer, unsigned build | Runs as the developer, signed build |
 | --- | --- | --- | --- | --- |
 | Federated | Nothing | Use of its own task's grant, while the task runs | Use of any task's grant. Credentials that die in minutes, and identity tokens it can sign for itself, each good for the few minutes the provider's rule allows | Use of any task's grant, through the issuer. Credentials that die in minutes |
 | Sealed, with a bound | Nothing that opens elsewhere | Use of its own task's grant, within `:allow` | The key itself, to keep | Use of any task's grant, within `:allow`. Never the key |
+| Sealed value, with a bound | Nothing that opens elsewhere | The value itself, to keep, if its task lists the grant. Nothing otherwise | The value itself, to keep | The value itself, to keep, for any task it can declare |
 | Sealed, live | Nothing that opens elsewhere | Nothing, unless its task lists it | Not offered | Nothing without the owner's fingerprint. It can reach into a task the owner started |
 | Wrapped data | Blobs that don't open | Nothing, unless its task lists the grant | Not offered | Everything the grants it can declare protect. Live data needs a fingerprint |
 
@@ -205,12 +209,21 @@ The column for the unsigned build is the reason sealed keys have to be
 bounded. A test key, a spend-capped key, or a read-only key that leaks is a
 limited loss. A live key isn't, so the unsigned build won't serve one.
 
+The row for a sealed value is the weakest in the table, and the signed
+build doesn't improve it. The issuer hands a value to any task that lists
+its grant, and code running as the developer can declare that task. What a
+value grant keeps is the first column and the sandbox: no copy of the disk
+or the repository holds the secret, and a sandboxed task that doesn't list
+the grant can't get it. A key that can go behind the gateway shouldn't be a
+value grant.
+
 ## Who enforces scope
 
 | Grant | Who enforces the scope | What widening takes |
 | --- | --- | --- |
 | Federated | The provider, with rules created at setup | The owner's console login |
 | Sealed | The gateway, reading the approved `grants.edn` | An approval. Sending the key to a different host or header takes sealing it again |
+| Sealed value | Nobody. The issuer hands it to any task that lists the grant, and nothing limits what that task does with it | An approval, for another task to list it. Turning a sealed key into a value takes sealing it again |
 | Sealed, live | The same, in the signed build | The same approval, in the issuer's window with a fingerprint |
 | Wrap | The issuer, which serves any task that lists the grant | An approval |
 
@@ -251,6 +264,11 @@ port while the task is running. They hold no provider credential, so they
 have nothing to carry out, and a token for another task has nowhere to be
 used.
 
+A value grant is the exception. If the agent's task lists one, the agent
+holds that secret and can send it to any host the task lists under
+`:egress`. An agent's task should list a value grant only when the code it
+runs needs one, and then one whose bound is `:test`.
+
 This describes the part of the agent that the sandbox encloses. What the
 harness does through its own tools, MCP servers, and hooks is outside. The
 Keychain is reachable from inside. And the agent writes code in the project
@@ -271,9 +289,10 @@ evaluate code in its process. A Clojure dev server with an nREPL port on
 localhost is open to every local process, so "the task" includes whoever can
 reach that port.
 
-If the task runs in a sandbox, the attacker gets that task's grants. If it
-doesn't, and no application task in the three use cases does, the attacker is
-unsandboxed code running as the developer: position A5. It can declare any
+If the task runs in a sandbox, the attacker gets that task's grants, and
+keeps the value of each value grant among them. If it doesn't, and no
+application task in the three use cases does, the attacker is unsandboxed
+code running as the developer: position A5. It can declare any
 other task and read the developer's logins. The task it started in is only
 where it began.
 
@@ -311,6 +330,11 @@ gateway until the task ends. It's useful to code on this machine that can
 reach the port the task uses. A sandboxed command can't, because it can only
 reach its own session's port. Another user account on the machine could, if
 it could read the file the token is in.
+
+For a task that lists a value grant, the token also reads that value, and
+the value goes on working after the task has ended. A value that a launcher
+put in a command's environment is in the same position as the token there:
+whatever can read the environment has it.
 
 A provider credential lives only in the issuer's memory on a laptop. In
 production the application holds one, and a leaked one works from anywhere
@@ -410,7 +434,10 @@ lists it.
     hurried owner may not see them that way.
 17. **One application can claim another's name.** Any unsandboxed process can
     declare a task in any project, so a provider's rule for one application's
-    prefix separates applications only as far as honest code goes.
+    prefix separates applications only as far as honest code goes. Sealed
+    keys and values are kept by application name too. Until approval is
+    built, a second directory whose file gives the same `:app` and the same
+    grant uses what the first one sealed.
 18. **The spending limit is the provider's.** The first version has no
     budgets of its own and relies on a workspace's spend limit. The hand
     check saw one hold for credentials from an exchange: after spending
@@ -428,7 +455,22 @@ lists it.
     through `grants agent` is sandboxed. One that a session manager resumes
     by itself, or that the harness's own daemon starts, isn't, unless those
     are routed through the launcher too.
-21. **A task that lacks a grant is only as good as its code.** A task for
+21. **A value grant hands over the secret.** Every other grant lets a task
+    use a credential it can't read. A value grant gives the task the secret
+    itself, to keep. Operation rules don't apply, nothing the task does with
+    it is seen, and a leak lasts until the owner changes the secret at its
+    provider. The file marks each one, and the gateway exists so that most
+    keys don't need to be one.
+22. **A value in the environment goes where the environment goes.** A
+    command started by `grants run` gets a value grant's secret in a
+    variable. Every process the command starts inherits it, and crash
+    reporters and debug output sometimes print a whole environment. This is
+    the exposure a `.env` gives, without the file on disk.
+23. **Starting from a `.env` leaves the `.env`.** `grants init` seals the
+    values it finds there and doesn't delete them, so each one is in two
+    places until the owner removes the lines. The one in the file is still
+    in the clear.
+24. **A task that lacks a grant is only as good as its code.** A task for
     exercising the application against copied data can't unwrap the bank
     credentials in the copy, because it doesn't list the wrap grant. Code
     that runs unsandboxed could declare the live task instead. One live task
