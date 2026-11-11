@@ -251,9 +251,12 @@
   (is (= {:client (grants/grant :llm/claude)}
          (edn/read-string {:readers grants/readers} "{:client #grant :llm/claude}"))))
 
-(deftest grant-this-build-cant-serve
+(deftest grant-with-nothing-sealed
   (in-project [_ (:dir @daemon)]
-    (is (= "unsupported" (:grants/code (ex-data (failure #(deref (grants/grant :plaid/sandbox)))))))))
+    (let [e (failure #(deref (grants/grant :plaid/sandbox)))]
+      (is (= "not_sealed" (:grants/code (ex-data e))))
+      (is (re-find #"grants seal :plaid/sandbox" (ex-message e))
+          "the message says what to run"))))
 
 (deftest grant-not-in-task
   (in-project [_ (:dir @daemon)]

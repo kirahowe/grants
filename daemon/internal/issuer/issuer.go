@@ -5,6 +5,7 @@ package issuer
 
 import (
 	"context"
+	"crypto/ecdh"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -38,6 +39,10 @@ type Config struct {
 	Store *store.Store
 	Key   keystore.Key // signs identities
 	Build string       // empty means Unsigned
+
+	// Sealing is the key sealed values are encrypted to. With none, a
+	// grant that needs a sealed key reports unsupported.
+	Sealing ecdh.KeyExchanger
 
 	// Exchange trades a signed identity for an Anthropic credential.
 	Exchange func(ctx context.Context, assertion string, ids anthropic.IDs) (anthropic.Token, error)
@@ -93,6 +98,7 @@ type task struct {
 
 	mu          sync.Mutex
 	credentials map[string]*credential // by grant name
+	opened      map[string]*opened     // by grant name
 }
 
 // Error is a refusal the control socket reports. Code is one of the codes
@@ -218,6 +224,7 @@ func (i *Issuer) declare(dir, name, token string) (*Running, *Error) {
 		hash:        sha256.Sum256([]byte(token)),
 		done:        make(chan struct{}),
 		credentials: map[string]*credential{},
+		opened:      map[string]*opened{},
 	}
 	t.Done = t.done
 
@@ -310,7 +317,8 @@ func (i *Issuer) problem(app string, g *policy.Grant) *gateway.Problem {
 	case g.Provider == policy.Wrap:
 		return &gateway.Problem{Code: gateway.Unsupported, Message: fmt.Sprintf(":%s is a wrap grant, and this is the %s build. Wrap grants need the signed build", g.Name, i.cfg.Build)}
 	case g.Provider == policy.HTTP:
-		return &gateway.Problem{Code: gateway.Unsupported, Message: fmt.Sprintf(":%s needs a sealed key, and this build can't seal one yet", g.Name)}
+		_, p := i.sealedRecords(app, g)
+		return p
 	}
 	if r, ok := i.cfg.Store.Registration(app, g.Name); !ok || !r.Anthropic.Complete() {
 		return &gateway.Problem{Code: gateway.NotRegistered, Message: fmt.Sprintf("Anthropic hasn't been set up for :%s on this machine. Run: grants init", g.Name)}
@@ -337,9 +345,9 @@ func (i *Issuer) Tasks() []TaskInfo {
 	return out
 }
 
-// GrantStatus is one grant's readiness, for status.
+// GrantStatus is one grant and its readiness, for status.
 type GrantStatus struct {
-	Name    string
+	Grant   *policy.Grant
 	Problem *gateway.Problem // nil when the grant is ready
 }
 
@@ -350,7 +358,7 @@ func (i *Issuer) Readiness(dir string) (app string, grants []GrantStatus, err *E
 		return "", nil, err
 	}
 	for _, g := range file.Grants {
-		grants = append(grants, GrantStatus{g.Name, i.problem(file.App, g)})
+		grants = append(grants, GrantStatus{g, i.problem(file.App, g)})
 	}
 	return file.App, grants, nil
 }

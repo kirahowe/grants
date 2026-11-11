@@ -46,8 +46,11 @@ type Options struct {
 	TokenURL  string
 }
 
-// signingKey is the name the signing key's stored form is kept under.
-const signingKey = "signing"
+// The names the keys' stored forms are kept under.
+const (
+	signingKey = "signing"
+	sealingKey = "sealing"
+)
 
 // Run serves until the context ends, then stops accepting, ends every
 // task, and returns.
@@ -66,9 +69,20 @@ func Run(ctx context.Context, o Options) error {
 	defer log.Close()
 	logger := slog.New(slog.NewJSONHandler(log, nil))
 
-	key, err := loadKey(st, o.Keys, logger)
+	stored, err := loadKey(st, signingKey, o.Keys.Create, logger)
 	if err != nil {
 		return err
+	}
+	key, err := o.Keys.Open(stored)
+	if err != nil {
+		return fmt.Errorf("restoring the signing key: %w", err)
+	}
+	if stored, err = loadKey(st, sealingKey, o.Keys.CreateSealing, logger); err != nil {
+		return err
+	}
+	sealing, err := o.Keys.OpenSealing(stored)
+	if err != nil {
+		return fmt.Errorf("restoring the sealing key: %w", err)
 	}
 
 	port := o.Gateway[0].Addr().(*net.TCPAddr).Port
@@ -87,9 +101,10 @@ func Run(ctx context.Context, o Options) error {
 		tokenURL = anthropic.TokenURL
 	}
 	iss := issuer.New(issuer.Config{
-		Store: st,
-		Key:   key,
-		Build: o.Build,
+		Store:   st,
+		Key:     key,
+		Sealing: sealing,
+		Build:   o.Build,
 		// A task's URL always names 127.0.0.1. On a Mac, localhost
 		// resolves to ::1 first.
 		BaseURL: fmt.Sprintf("http://127.0.0.1:%d", port),
@@ -144,24 +159,18 @@ func Run(ctx context.Context, o Options) error {
 	return err
 }
 
-// loadKey restores the signing key, or makes one on the machine's first
-// run.
-func loadKey(st *store.Store, keys keystore.Store, logger *slog.Logger) (keystore.Key, error) {
-	stored, err := st.Key(signingKey)
+// loadKey returns a key's stored form, making the key on the machine's
+// first run.
+func loadKey(st *store.Store, name string, create func() ([]byte, error), logger *slog.Logger) ([]byte, error) {
+	stored, err := st.Key(name)
 	if errors.Is(err, fs.ErrNotExist) {
-		if stored, err = keys.Create(); err != nil {
-			return nil, fmt.Errorf("making the signing key: %w", err)
+		if stored, err = create(); err != nil {
+			return nil, fmt.Errorf("making the %s key: %w", name, err)
 		}
-		if err = st.PutKey(signingKey, stored); err != nil {
+		if err = st.PutKey(name, stored); err != nil {
 			return nil, err
 		}
-		logger.Info("signing key made")
-	} else if err != nil {
-		return nil, err
+		logger.Info(name + " key made")
 	}
-	key, err := keys.Open(stored)
-	if err != nil {
-		return nil, fmt.Errorf("restoring the signing key: %w", err)
-	}
-	return key, nil
+	return stored, err
 }

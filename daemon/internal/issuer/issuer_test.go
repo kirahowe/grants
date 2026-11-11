@@ -3,6 +3,7 @@ package issuer
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,8 +42,10 @@ var sampleIDs = anthropic.IDs{Rule: "fdrl_1", Organization: "org", ServiceAccoun
 // stand-in for Anthropic's exchange.
 type fixture struct {
 	*Issuer
-	dir   string
-	store *store.Store
+	dir     string
+	store   *store.Store
+	sealing *countingKey
+	log     syncBuffer
 
 	mu        sync.Mutex
 	now       time.Time
@@ -64,6 +67,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{dir: t.TempDir(), store: s, now: time.Unix(1794400000, 0)}
+	f.sealing = &countingKey{KeyExchanger: newSealingKey(t)}
 	f.answer = func(n int32) (anthropic.Token, error) {
 		return anthropic.Token{Value: "token-" + string('0'+rune(n)), Lifetime: 10 * time.Minute}, nil
 	}
@@ -71,6 +75,8 @@ func newFixture(t *testing.T) *fixture {
 	f.Issuer = New(Config{
 		Store:   s,
 		Key:     newKey(t),
+		Sealing: f.sealing,
+		Log:     slog.New(slog.NewTextHandler(&f.log, nil)),
 		BaseURL: "http://127.0.0.1:7465",
 		Now: func() time.Time {
 			f.mu.Lock()
@@ -249,11 +255,14 @@ func TestT8AGrantThatIsntReadyDoesntStopItsTask(t *testing.T) {
 	if p := f.Problem(gt, gt.File.Grant("llm/claude")); p != nil {
 		t.Errorf("llm/claude: %+v", p)
 	}
-	for _, name := range []string{"plaid/sandbox", "tokens"} {
+	for name, code := range map[string]string{"plaid/sandbox": gateway.NotSealed, "tokens": gateway.Unsupported} {
 		p := f.Problem(gt, gt.File.Grant(name))
-		if p == nil || p.Code != gateway.Unsupported || p.Message == "" {
-			t.Errorf("%s: %+v, want unsupported", name, p)
+		if p == nil || p.Code != code || p.Message == "" {
+			t.Errorf("%s: %+v, want %s", name, p, code)
 		}
+	}
+	if p := f.Problem(gt, gt.File.Grant("plaid/sandbox")); !strings.Contains(p.Message, "grants seal :plaid/sandbox") {
+		t.Errorf("the message doesn't say what to run: %s", p.Message)
 	}
 }
 
@@ -521,14 +530,14 @@ func TestReadinessAndTest(t *testing.T) {
 	if app != "finance-aggregator" || len(grants) != 4 {
 		t.Fatalf("%s, %+v", app, grants)
 	}
-	want := map[string]string{"llm/claude": "", "plaid/sandbox": gateway.Unsupported, "plaid/live": gateway.Unsupported, "tokens": gateway.Unsupported}
+	want := map[string]string{"llm/claude": "", "plaid/sandbox": gateway.NotSealed, "plaid/live": gateway.Unsupported, "tokens": gateway.Unsupported}
 	for _, g := range grants {
 		code := ""
 		if g.Problem != nil {
 			code = g.Problem.Code
 		}
-		if code != want[g.Name] {
-			t.Errorf("%s: %q, want %q", g.Name, code, want[g.Name])
+		if code != want[g.Grant.Name] {
+			t.Errorf("%s: %q, want %q", g.Grant.Name, code, want[g.Grant.Name])
 		}
 	}
 
@@ -547,6 +556,10 @@ func TestReadinessAndTest(t *testing.T) {
 	}
 
 	problem, err = f.Test(context.Background(), f.dir, "plaid/sandbox")
+	if err != nil || problem == nil || problem.Code != gateway.NotSealed {
+		t.Errorf("testing a grant with nothing sealed: %+v, %+v", problem, err)
+	}
+	problem, err = f.Test(context.Background(), f.dir, "plaid/live")
 	if err != nil || problem == nil || problem.Code != gateway.Unsupported {
 		t.Errorf("testing a grant this build can't serve: %+v, %+v", problem, err)
 	}

@@ -66,8 +66,9 @@ func start(t *testing.T) *daemon {
 
 	stored, _ := softkey.Store{}.Create()
 	key, _ := softkey.Store{}.Open(stored)
+	sealing, _ := softkey.Store{}.OpenSealing(stored)
 	d.issuer = issuer.New(issuer.Config{
-		Store: d.store, Key: key, BaseURL: "http://127.0.0.1:7465", Log: logger,
+		Store: d.store, Key: key, Sealing: sealing, BaseURL: "http://127.0.0.1:7465", Log: logger,
 		Exchange: func(context.Context, string, anthropic.IDs) (anthropic.Token, error) {
 			if d.refuse {
 				return anthropic.Token{}, &anthropic.Refused{Status: 401}
@@ -370,6 +371,76 @@ func TestIssuerRegisterTestStatus(t *testing.T) {
 	}
 	if strings.Contains(string(mustRead(t, filepath.Join(d.store.Dir(), "log.jsonl"))), tokenA) {
 		t.Error("the log holds a task token")
+	}
+}
+
+func TestSeal(t *testing.T) {
+	d := start(t)
+	sealable := `{:app "shop"
+ :grants {:llm/claude {:provider :anthropic}
+          :sms  {:provider :http :host "api.sms.example" :bound :test
+                 :attach {"X-Account"     :account
+                          "authorization" ["Basic " :account ":" :token]}
+                 :allow [[:post "/messages"]]}
+          :live {:provider :http :host "api.sms.example" :bound :live
+                 :attach {"authorization" :key} :allow [[:post "/messages"]]}}
+ :tasks {:dev {:grants [:llm/claude :sms]}}}`
+	if err := os.WriteFile(filepath.Join(d.project, "grants.edn"), []byte(sealable), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := d.hello(t)
+	dir := `"dir":"` + d.project + `"`
+
+	// status says what each grant is, so a command can ask for the right
+	// values without reading the file itself.
+	grants, _ := c.send(`{"id":1,"op":"status",` + dir + `}`).OK["grants"].([]any)
+	if len(grants) != 3 {
+		t.Fatalf("status: %+v", grants)
+	}
+	claude, sms := grants[0].(map[string]any), grants[1].(map[string]any)
+	if claude["provider"] != "anthropic" || claude["slots"] != nil || claude["host"] != nil {
+		t.Errorf("llm/claude: %+v", claude)
+	}
+	slots, _ := sms["slots"].([]any)
+	if sms["provider"] != "http" || sms["host"] != "api.sms.example" || sms["bound"] != "test" || len(slots) != 2 ||
+		sms["problem"].(map[string]any)["code"] != "not_sealed" {
+		t.Fatalf("sms: %+v", sms)
+	}
+	account, token := slots[0].(map[string]any), slots[1].(map[string]any)
+	if account["name"] != "account" || len(account["headers"].([]any)) != 2 || token["name"] != "token" || token["headers"].([]any)[0] != "authorization" {
+		t.Errorf("sms's slots: %+v", slots)
+	}
+
+	values := `"values":{"account":"AC42","token":"s3cret-value"}`
+	c.wantError(`{"id":2,"op":"seal",`+dir+`,"grant":"sms"}`, "bad_request")
+	c.wantError(`{"id":2,"op":"seal",`+dir+`,"grant":"sms",`+values+`,"host":"x.example"}`, "bad_request")
+	c.wantError(`{"id":2,"op":"seal",`+dir+`,"grant":"sms","values":{"account":"AC42"}}`, "bad_request")
+	c.wantError(`{"id":2,"op":"seal",`+dir+`,"grant":"sms","values":{"account":"AC42","token":""}}`, "bad_request")
+	c.wantError(`{"id":2,"op":"seal",`+dir+`,"grant":"nope",`+values+`}`, "bad_request")
+	c.wantError(`{"id":2,"op":"seal",`+dir+`,"grant":"llm/claude",`+values+`}`, "bad_request")
+	c.wantError(`{"id":2,"op":"seal",`+dir+`,"grant":"live","values":{"key":"k"}}`, "unsupported")
+	c.wantError(`{"id":2,"op":"seal","dir":"`+t.TempDir()+`","grant":"sms",`+values+`}`, "no_file")
+	if got := c.send(`{"id":3,"op":"test",` + dir + `,"grant":"sms"}`); got.OK["ready"] != false {
+		t.Errorf("test after refused seals: %+v", got.OK)
+	}
+
+	if got := c.send(`{"id":4,"op":"seal",` + dir + `,"grant":"sms",` + values + `}`); got.Error != nil || len(got.OK) != 0 {
+		t.Fatalf("seal: %+v %+v", got.OK, got.Error)
+	}
+	if got := c.send(`{"id":5,"op":"test",` + dir + `,"grant":"sms"}`); got.OK["ready"] != true {
+		t.Errorf("test after sealing: %+v", got.OK)
+	}
+	grants, _ = c.send(`{"id":6,"op":"status",` + dir + `}`).OK["grants"].([]any)
+	if sms = grants[1].(map[string]any); sms["ready"] != true || sms["problem"] != nil {
+		t.Errorf("sms after sealing: %+v", sms)
+	}
+
+	log := string(mustRead(t, filepath.Join(d.store.Dir(), "log.jsonl")))
+	if !strings.Contains(log, `"msg":"sealed"`) || !strings.Contains(log, `"grant":"sms"`) {
+		t.Errorf("the log has no entry for the sealing: %s", log)
+	}
+	if strings.Contains(log, "s3cret-value") || strings.Contains(log, "AC42") {
+		t.Error("the log holds a sealed value")
 	}
 }
 

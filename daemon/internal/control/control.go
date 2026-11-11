@@ -15,6 +15,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"slices"
 	"sync"
 
 	"github.com/kirahowe/grants/daemon/internal/gateway"
@@ -144,6 +145,13 @@ type (
 		Grant     string         `json:"grant"`
 		Anthropic *anthropic.IDs `json:"anthropic"`
 	}
+	sealRequest struct {
+		ID     int64             `json:"id"`
+		Op     string            `json:"op"`
+		Dir    string            `json:"dir"`
+		Grant  string            `json:"grant"`
+		Values map[string]string `json:"values"`
+	}
 	grantRequest struct {
 		ID    int64  `json:"id"`
 		Op    string `json:"op"`
@@ -188,6 +196,17 @@ type (
 		Name    string   `json:"name"`
 		Ready   bool     `json:"ready"`
 		Problem *problem `json:"problem,omitzero"`
+
+		// What the grant is, for status. It tells the owner's commands what
+		// a grant needs without their reading the file themselves.
+		Provider string      `json:"provider,omitzero"`
+		Host     string      `json:"host,omitzero"`
+		Bound    string      `json:"bound,omitzero"`
+		Slots    []slotReply `json:"slots,omitzero"`
+	}
+	slotReply struct {
+		Name    string   `json:"name"`
+		Headers []string `json:"headers"` // the headers the slot's value goes in
 	}
 	taskReply struct {
 		App   string `json:"app"`
@@ -213,6 +232,24 @@ func grantReplyOf(name string, p *gateway.Problem) grantReply {
 		return grantReply{Name: name, Ready: true}
 	}
 	return grantReply{Name: name, Problem: &problem{p.Code, p.Message}}
+}
+
+// describe adds what a grant is to its readiness.
+func describe(g *policy.Grant, p *gateway.Problem) grantReply {
+	out := grantReplyOf(g.Name, p)
+	out.Provider, out.Host, out.Bound = g.Provider, g.Host, g.Bound
+	for _, slot := range g.Slots() {
+		s := slotReply{Name: slot, Headers: []string{}}
+		for _, h := range g.Attach {
+			for _, part := range h.Template {
+				if part.Slot == slot && !slices.Contains(s.Headers, h.Name) {
+					s.Headers = append(s.Headers, h.Name)
+				}
+			}
+		}
+		out.Slots = append(out.Slots, s)
+	}
+	return out
 }
 
 // serve runs one connection. A connection holds at most one task, and the
@@ -302,6 +339,17 @@ func (s *Server) serve(conn net.Conn) {
 				break
 			}
 			ok, fail = s.register(req)
+		case "seal":
+			var req sealRequest
+			if !decode(line, &req) || req.Values == nil {
+				fail = bad("seal takes dir, grant, and values")
+				break
+			}
+			if err := s.Issuer.Seal(req.Dir, req.Grant, req.Values); err != nil {
+				fail = faultOf(err)
+				break
+			}
+			ok = empty{}
 		case "test":
 			var req grantRequest
 			if !decode(line, &req) {
@@ -390,7 +438,7 @@ func (s *Server) status(req statusRequest) (any, *fault) {
 		}
 		out.App = app
 		for _, g := range grants {
-			out.Grants = append(out.Grants, grantReplyOf(g.Name, g.Problem))
+			out.Grants = append(out.Grants, describe(g.Grant, g.Problem))
 		}
 	}
 	return out, nil

@@ -36,9 +36,14 @@ type exchange struct {
 	problem *gateway.Problem
 }
 
-// Credential returns the header to attach for a federated grant. Requests
-// that arrive with no credential in hand share one exchange.
+// Credential returns the headers to attach to a request for a grant. For a
+// sealed grant they come from its sealed values. For a federated grant it
+// is a credential from an exchange, and requests that arrive with none in
+// hand share one exchange.
 func (i *Issuer) Credential(ctx context.Context, gt *gateway.Task, g *policy.Grant) (http.Header, *gateway.Problem) {
+	if g.Provider == policy.HTTP && g.Bound != policy.Live {
+		return i.sealedHeader(gt, g)
+	}
 	if p := i.problem(gt.App, g); p != nil {
 		return nil, p
 	}
@@ -157,8 +162,9 @@ func (i *Issuer) Rejected(gt *gateway.Task, g *policy.Grant) {
 }
 
 // Test tries a grant of a directory's file and says what failed, or returns
-// nil. For a federated grant it does a real exchange, as the first task
-// that lists the grant, and throws the credential away.
+// nil. For a sealed grant it opens each value and throws it away. For a
+// federated grant it does a real exchange, as the first task that lists the
+// grant, and throws the credential away.
 func (i *Issuer) Test(ctx context.Context, dir, grant string) (*gateway.Problem, *Error) {
 	file, ferr := ReadFile(dir)
 	if ferr != nil {
@@ -169,6 +175,13 @@ func (i *Issuer) Test(ctx context.Context, dir, grant string) (*gateway.Problem,
 		return nil, refuse(BadRequest, "%s has no grant :%s", dir, grant)
 	}
 	if p := i.problem(file.App, g); p != nil {
+		return p, nil
+	}
+	if g.Provider == policy.HTTP {
+		records, p := i.sealedRecords(file.App, g)
+		if p == nil {
+			_, p = i.open(g, records)
+		}
 		return p, nil
 	}
 	as := ""
