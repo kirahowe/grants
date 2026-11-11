@@ -2,9 +2,9 @@
 
 Status: draft, 2026-11-11. The cases for reading the file and for requests
 to the gateway are fixtures under [conformance](../conformance/), and the
-daemon's tests run them. The task cases T1 to T9, the provider cases S1 to
-S10, and the value cases V1 to V7 are tests in the daemon, named by their
-numbers. The cases that need an approval or a session port wait for the
+daemon's tests run them. The task cases T1 to T9 and T12 to T14, the
+provider cases S1 to S10, and the value cases V1 to V7 are tests in the
+daemon, named by their numbers. The cases that need an approval or a session port wait for the
 code they test.
 
 These cases pin down the places in [protocol.md](protocol.md) where a small
@@ -72,6 +72,11 @@ fixtures pin it.
 | R36 | Grants with `:provider :value` and a bound, listed in a task and named in its `:env` | Accepted | |
 | R37 | A `:value` grant with no `:bound`, or with a `:host` | `missing_key`, `unknown_key` | |
 | R38 | `:env {"DATABASE_URL" [:database-url "/app"]}`, a suffix on a `:value` grant | `bad_suffix` | |
+| R39 | A file with `:app` and `:grants` and no `:tasks` | Accepted. Its canonical form has no `tasks` | |
+| R40 | A file with no `:tasks` and an `:env` at the top | Accepted | |
+| R41 | An `:env` at the top of a file that has `:tasks` | `unknown_key` | |
+| R42 | A `:default-task` in a file with no `:tasks` | `unknown_task` | |
+| R43 | A top-level `:env` naming a grant the file doesn't define | `unknown_grant` | |
 
 Hashes:
 
@@ -82,6 +87,7 @@ Hashes:
 | C3 | The same file with a task's `:grants` in another order | The same hash |
 | C4 | Templates `["a" :b]` and `[:a "b"]` | Different hashes |
 | C5 | One rule added to an `:allow` | Different hashes |
+| C6 | A file with no `:tasks`, and the same file with its one task written out | Different hashes |
 
 ## Tasks
 
@@ -98,6 +104,9 @@ Hashes:
 | T9 | The file changes while a task is running | The running task is unaffected. A new `declare` reads the new file |
 | T10 | A file whose hash isn't the approved one | `not_approved` |
 | T11 | An older file that was approved before the current one | `not_approved` |
+| T12 | `declare` with no `task`, or for `default`, in a file with no `:tasks` | The task `default`, which lists every grant and has the file's `:env` |
+| T13 | `declare` for any other task of a file with no `:tasks` | `no_task` |
+| T14 | `declare` in a file with no `:tasks` and a live grant, in the unsigned build | `unsupported`. The message says to give the file `:tasks` |
 
 ## Requests to the gateway
 

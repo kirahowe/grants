@@ -80,8 +80,15 @@ Top level:
 | --------------- | -------------------------------------------------- |
 | `:app`          | A string matching `[a-z][a-z0-9-]{0,62}`. Required |
 | `:grants`       | A map from grant name to grant. Required           |
-| `:tasks`        | A map from task name to task. Required             |
-| `:default-task` | A task name                                        |
+| `:tasks`        | A map from task name to task                       |
+| `:default-task` | A task name. Only in a file with `:tasks`          |
+| `:env`          | The one task's `:env`. Only in a file with no `:tasks` |
+
+A file with no `:tasks` is one task, named `default`, that lists every grant
+in the file. Its `:env` sits at the top level and has the same form as a
+task's. A `:default-task` in such a file is `unknown_task`, and a top-level
+`:env` in a file with `:tasks` is `unknown_key`. Tasks come in when some
+process should get fewer grants than another, such as a sandboxed agent.
 
 A grant name is a keyword with or without a namespace. A task name and a slot
 name are keywords without one.
@@ -154,9 +161,10 @@ The issuer approves a file by the hash of its canonical form:
 
 Apart from the sorting, the JSON mirrors the file as written. A template
 written as a lone slot stays a lone object, and one written as a vector
-stays an array. An empty `:env` or `:egress` is kept. So two spellings of
-the same access hash differently, and changing one for the other asks for
-approval again.
+stays an array. An empty `:env` or `:egress` is kept. A file with no
+`:tasks` has no `tasks` in its canonical form, and its `:env` is written at
+the top. So two spellings of the same access hash differently, and changing
+one for the other asks for approval again.
 
 Comments, whitespace, key order, and the order of rules don't affect the
 hash. Built-in provider lists aren't expanded into it, so the canonical form
@@ -226,8 +234,9 @@ owner.
 ```
 
 `dir` is an absolute path. `task` is optional: without it the daemon uses the
-file's `:default-task`, and fails with `no_task` if there isn't one. `token`
-is made by the client ([3.2](#32-urls)).
+file's `:default-task`, and fails with `no_task` if there isn't one. In a
+file with no `:tasks` the default is its one task, `default`. `token` is
+made by the client ([3.2](#32-urls)).
 
 On `declare` the daemon:
 
