@@ -10,6 +10,12 @@ the other documents don't say.
 The code for the first two milestones is written. Read [plan.md](plan.md)
 first: its section "How far the build has got" has the state of each part.
 
+One thing was added on 2026-11-12, after the owner read Vercel's
+announcement about long-lived keys: the issuer has an address a provider
+can fetch its key from. [prior-art.md](prior-art.md#vercels-deadline-for-long-lived-keys)
+has the article, and the design's section "An issuer a provider can fetch"
+has the decision.
+
 The second session changed what the project is for. The owner's words:
 "this is a generic secrets management platform, it should work with any
 third party api or service", and "we need to have an answer for every kind
@@ -59,6 +65,8 @@ What has not been run:
   seal`, and the questions `grants init` asks when it starts a project. The
   tests answer them from a script.
 - The library inside finance-aggregator.
+- `grants issuer` against a real host. Its check has fetched only from a
+  local TLS server, in the command's tests.
 
 Two builds come out of the same source. `daemon/packaging/build.sh` makes
 the unsigned build, with its keys in the enclave. A bare `go build` makes a
@@ -92,9 +100,14 @@ session.
    `~/code/projects/grants/daemon/build/grants init`. It shows what it will
    install and asks first: a launchd description in
    `~/Library/LaunchAgents`, and the daemon's directory under
-   `~/Library/Application Support/grants`. Then it prints this machine's
-   issuer URL and public key, says what to create at Anthropic, and asks
-   for the four ids.
+   `~/Library/Application Support/grants`. Then it asks for this machine's
+   issuer address. That answer can't be changed afterwards, so decide it
+   first: a path under a domain you control, such as
+   `https://id.example.com/laptop`, or nothing, for a name that only a
+   provider handed the key can use. Anthropic is handed the key, so nothing
+   has to be published for this step. Then it prints the issuer's URL and
+   public key, says what to create at Anthropic, and asks for the four
+   ids.
 4. `grants doctor` should then report `:llm/claude` as ok, and `grants log`
    should show the test exchange.
 5. Try the path a new project takes, in a scratch directory with a `.env`
@@ -141,8 +154,10 @@ depends on it:
   daemon, so `grants run` doesn't read the file a second time.
 - `register` takes a directory, like every other operation, and not an
   application's name.
-- A machine's issuer URL defaults to a name under `issuer.grants.invalid`
-  with a random part. `grants init --issuer-url` sets another, once.
+- A machine's issuer gets its URL once. `grants init` asks for it the
+  first time a grant needs a provider's trust, and `--issuer-url` there or
+  `grants issuer --url` gives it without the question. An empty answer gets
+  a name under `issuer.grants.invalid` with a random part.
 - An `:http` grant reports `unsupported` until milestone 2 can seal a key.
 - The launchd label and the code-signing identifier are
   `com.kirahowe.grants`. The name is still an open question.

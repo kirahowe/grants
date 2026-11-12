@@ -569,7 +569,7 @@ The issuer signs short-lived JWTs with ES256. A token carries these claims:
 
 | Claim        | Value                                                            |
 | ------------ | ---------------------------------------------------------------- |
-| `iss`        | A URL that names this machine's issuer. Nothing fetches it       |
+| `iss`        | The issuer's address: an `https` URL, one for each machine, chosen once |
 | `sub`        | `<app>:<task>`, such as `finance-aggregator:dev`                 |
 | `aud`        | The provider the token is for                                    |
 | `iat`, `exp` | Five minutes apart                                               |
@@ -612,6 +612,24 @@ what pasting the key into a `.env` costs. A provider that federates takes
 more, once for each machine. It has to be told to trust this machine's
 issuer, and told what an application's tasks map to.
 
+The first time a machine needs a provider's trust, `init` asks one question
+that is asked once for the machine: the issuer's address. A provider learns
+the issuer's public key in one of two ways. Some are handed it at setup, as
+Anthropic is, and to them the address is only a name. Others fetch it from
+the address. AWS does, and so does the verifier that Vercel gives vendors
+who are adding this kind of login. For those it has to be an `https`
+address the owner controls, such as `https://id.example.com/laptop`. An
+empty answer gets a made-up name that only the first kind of provider can
+use. The choice can't be changed later, because every provider's rule is
+written against it.
+
+A real address serves two small public files: a discovery document and the
+key set. `grants issuer --write` makes them, the owner puts them on any host
+that serves static files over HTTPS, and `grants issuer` then checks what a
+provider would find there. No provider that fetches is supported yet, so
+nothing has to be published until one is. Choosing the address at the start
+is what keeps that open.
+
 For Anthropic, the machine is registered once: an issuer entry that holds its
 public key inline, a service account, and a workspace with a spend limit.
 Every application on the machine shares those by default, and each one adds a
@@ -646,6 +664,7 @@ Whether setup can feel light is the main product risk.
 | `grants init` | Make this project work on this machine. Does whatever is missing, and starts `grants.edn` if there is none |
 | `grants approve` | Look at what a changed file would change, and approve it |
 | `grants seal <grant>` | Seal one grant's key or value |
+| `grants issuer` | Show this machine's issuer and check what is published at its address. With `--write`, make the two public files to publish there |
 | `grants doctor` | Say what works and what doesn't, with the fix for each |
 | `grants log` | Show what the issuer did recently |
 | `grants run <task> -- <command>` | Run a command as a task |
@@ -933,13 +952,15 @@ and the issuer signs through another, and neither knows about the enclave.
 
 ## Decisions
 
-All of these were made on 2026-11-11. Most came out of a review that tested
-the design's claims on the owner's machine, read it against the real
-applications, and then had the result read again by fresh reviewers.
+All but the last group were made on 2026-11-11. Most came out of a review
+that tested the design's claims on the owner's machine, read it against the
+real applications, and then had the result read again by fresh reviewers.
 [checks.md](checks.md) has the evidence. The ones under
 [Replacing the `.env` file](#replacing-the-env-file) came later the same
 day, when the owner asked for setup to be as light as a `.env` and for an
-answer to every kind of secret.
+answer to every kind of secret. The ones under
+[An issuer a provider can fetch](#an-issuer-a-provider-can-fetch) came the
+day after.
 
 **Language and shape.** `grants` is a Clojure library backed by a native
 daemon. The daemon is a Go binary with no third-party modules, plus a small
@@ -1093,6 +1114,40 @@ is still refused.
 language's library, and a second reader of the file. Running `grants run` in
 the image serves a service in any language. It isn't built.
 
+### An issuer a provider can fetch
+
+Decided on 2026-11-12, after the owner read Vercel's announcement that it
+will delist Marketplace vendors that take only long-lived keys.
+[prior-art.md](prior-art.md#vercels-deadline-for-long-lived-keys) has what
+it says and what grants takes from it.
+
+**`init` asks for the issuer's address, and a real one is the usual
+answer.** A machine's issuer was named under `issuer.grants.invalid` unless
+a flag said otherwise, and the name is permanent. That was enough for
+Anthropic, which is handed the key. It shut the machine out of every
+provider that fetches the key: AWS today, and any vendor that adds OIDC
+with the verifier Vercel publishes. `init` now asks, once, when a grant
+first needs a provider to trust the machine. The made-up name is still
+there for an owner who declines.
+
+**The owner hosts the key set, and grants only writes it.** A provider that
+fetches needs the key at a public address, and the daemon opens no port to
+the network. `grants issuer --write` makes the two files and the owner
+serves them. A service run by the project that published every user's keys
+would be less work for the owner. It isn't offered, because whoever ran it
+could sign as any of them.
+
+**Being handed the key is still better than fetching it.** A provider that
+is handed the key trusts whoever holds the console login. A provider that
+fetches also trusts whoever can change what the address serves, which is
+one more thing to protect. Where a provider takes the key at setup, that is
+how it's registered. The threat model lists the published key set as a gap.
+
+**One address for each machine.** A key set can hold several keys, so two
+machines could share an address, and each could then sign as the other.
+`grants issuer --write` writes one machine's key and replaces the file.
+Open question 6 keeps the other arrangement.
+
 ## Open questions
 
 1. **The name.** `grants` is a working title. Check that it's free on Clojars
@@ -1117,6 +1172,9 @@ the image serves a service in any language. It isn't built.
    or a notification that the owner clicks is the likely answer.
 6. **More than one machine.** Each laptop registers its own key with every
    provider. Is there a lighter way to add a machine than repeating setup?
+   For a provider that fetches the issuer's key, a published key set that
+   held every machine's key would be one. Each machine could then sign as
+   the others.
 7. **Live secrets before the signed build.** The unsigned build won't seal
    a live key or value, so a `.env` with a live secret in it keeps that
    line until the signed build exists. Sealing it would still be better than
@@ -1136,4 +1194,7 @@ the image serves a service in any language. It isn't built.
    is the only federated kind, and the daemon's setup messages and stored
    ids are shaped for it. The mechanism underneath is a standard exchange
    of a signed token. A second provider that federates should be data, as
-   an `:http` grant's host is, and not a second package.
+   an `:http` grant's host is, and not a second package. Vercel's deadline
+   for its Marketplace vendors is likely to produce that provider, and
+   [later.md](later.md#federation-for-any-provider) has the two forms it
+   can take.

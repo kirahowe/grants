@@ -1,9 +1,9 @@
 # Protocol
 
-Status: draft, 2026-11-11. The daemon implements what the first two
+Status: draft, 2026-11-12. The daemon implements what the first two
 milestones need: the file, the control socket apart from approval, the
-gateway apart from session ports and wrap, sealed values, and the identity
-token.
+gateway apart from session ports and wrap, sealed values, the identity
+token, and the issuer's public documents.
 
 The [design](design.md) says what grants does. This document pins down the
 things that separate programs have to agree on:
@@ -12,8 +12,8 @@ things that separate programs have to agree on:
 2. [The control socket](#2-the-control-socket): how a process becomes a task,
    and the owner's own operations.
 3. [The gateway](#3-the-gateway): how a task uses a grant over HTTP.
-4. [The identity token](#4-the-identity-token): what the issuer signs and
-   what a provider is told to expect.
+4. [The identity token](#4-the-identity-token): what the issuer signs, what
+   a provider is told to expect, and the two documents a provider can fetch.
 5. [What the issuer keeps on disk](#5-what-the-issuer-keeps-on-disk).
 
 [vectors.md](vectors.md) has test cases for the first and third.
@@ -309,20 +309,20 @@ These are sent by the `grants` command.
 
 | Op         | What it does                                                                                   | Used by |
 | ---------- | ---------------------------------------------------------------------------------------------- | ------- |
-| `issuer`   | Returns the issuer's URL, its signing key's id, and its public key as a JWK                    | `init` |
+| `issuer`   | Returns the issuer's URL, its signing key's id, and its public key as a JWK. The first request gives the issuer its URL | `init`, `issuer` |
 | `register` | Stores the ids a provider's setup produced, for an application and a grant                     | `init` |
 | `policy`   | Given a directory, returns the file's hash, whether it's the approved one, and the differences from the approved version | `approve`, `doctor` |
 | `approve`  | Given a directory and a hash, makes that hash the approved one for the application. It fails if the file no longer has that hash, so what is approved is what was shown | `approve`, `init` |
 | `seal`     | Given a directory and a grant, stores a value for each slot, bound as [3.10](#310-sealed-values) describes | `seal`, `init` |
 | `test`     | Given a directory and a grant, tries the grant: an exchange for a federated one, an unseal for a sealed one. Returns what failed | `doctor` |
-| `status`   | Returns the build, the running tasks, and for a directory each grant's readiness               | `doctor` |
+| `status`   | Returns the build, the issuer's URL once it has one, the running tasks, and for a directory each grant's readiness | `doctor`, `init`, `issuer` |
 | `log`      | Returns recent log entries                                                                      | `log` |
 
 The messages for the operations built so far:
 
 ```
 {"id": 2, "op": "issuer"}
-  -> {"issuer": "https://issuer.grants.invalid/k3...", "kid": "...", "jwk": {...}}
+  -> {"issuer": "https://id.example.com/laptop", "kid": "...", "jwk": {...}}
 
 {"id": 3, "op": "register", "dir": "/Users/kira/code/projects/finance-aggregator",
  "grant": "llm/claude",
@@ -341,6 +341,7 @@ The messages for the operations built so far:
 
 {"id": 6, "op": "status", "dir": "..."}
   -> {"build": "unsigned", "daemon": "0.1.0",
+      "issuer": "https://id.example.com/laptop",
       "tasks": [{"app": "...", "task": "dev", "dir": "...", "since": "2026-11-11T20:14:03Z"}],
       "app": "finance-aggregator",
       "grants": [{"name": "llm/claude", "ready": true, "provider": "anthropic"},
@@ -374,10 +375,21 @@ slot left out, and a slot the grant doesn't have are each `bad_request`. A
 grant with `:bound :live` is `unsupported` in the unsigned build. The daemon
 never writes a value to its log.
 
-The first `issuer` request on a machine chooses the issuer's URL: the one in
+The first `issuer` request on a machine gives the issuer its URL: the one in
 `url` if the request has it, and otherwise a name under
 `issuer.grants.invalid` with a random part. After that the URL can't change,
 and a request with a different `url` is refused.
+
+Because asking is what names the issuer, a command that only wants to know
+whether it has a URL reads `status`, which leaves `issuer` out until then.
+`grants init` does that before a project's first registration and asks the
+owner for an address. `grants issuer` does it so that looking never names
+the issuer.
+
+A URL is `https`, with a host and an optional path, and no query, fragment,
+or user. It doesn't end in a slash. A provider compares it with `iss` byte
+for byte, and the addresses in [4.3](#43-the-issuers-public-documents) are
+made by adding to it.
 
 In the unsigned build, `grants approve` prints the differences and asks at
 the terminal. `grants seal` prints what it's about to seal for (the host,
@@ -813,9 +825,13 @@ claims  {"iss": "<issuer URL>", "sub": "<app>:<task>", "aud": "<provider>",
 
 - `kid` is the RFC 7638 thumbprint of the signing key, so a second key or a
   second machine is another entry in a key set and not a new format.
-- `iss` is chosen when the issuer is installed, one per machine, and never
-  changes. Nothing fetches it. If a provider insists that it look like a
-  public address, it's a URL under a domain the owner controls.
+- `iss` is the issuer's URL, one per machine, chosen once
+  ([2.4](#24-the-owners-operations)) and never changed. A provider that is
+  given the issuer's public key only compares the URL with this claim. A
+  provider that fetches the key fetches it from the URL
+  ([4.3](#43-the-issuers-public-documents)), so for that provider it has to
+  be an address the owner controls. A name under `issuer.grants.invalid`
+  serves the first kind only.
 - `sub` is the application's name, a colon, and the task's name. Neither can
   contain a colon.
 - A token is signed for one exchange and never reused.
@@ -853,6 +869,56 @@ with a message that says where to look. A network failure or a 5xx is
 Setup limits the registered issuer to identity tokens that last at most ten
 minutes. Anthropic refuses one that claims a longer life or a start in the
 future, so a token signed now can't be saved for later.
+
+### 4.3 The issuer's public documents
+
+A provider that isn't given the issuer's key fetches it, as OpenID Connect
+Discovery describes: it reads a document at a fixed path under the issuer's
+URL, and then the key set that the document names. `grants issuer --write
+<dir>` writes both under `<dir>`, which the owner serves at the issuer's
+URL.
+
+```
+<issuer URL>/.well-known/openid-configuration
+{"issuer": "<issuer URL>",
+ "jwks_uri": "<issuer URL>/.well-known/jwks.json",
+ "claims_supported": ["aud", "exp", "iat", "iss", "jti", "sub"],
+ "response_types_supported": ["id_token"],
+ "subject_types_supported": ["public"],
+ "id_token_signing_alg_values_supported": ["ES256"]}
+
+<issuer URL>/.well-known/jwks.json
+{"keys": [{"kty": "EC", "crv": "P-256", "x": "...", "y": "...",
+           "use": "sig", "alg": "ES256", "kid": "<thumbprint>"}]}
+```
+
+The first document has the members that AWS's page on OIDC providers says it
+reads. The issuer has no authorization endpoint and no token endpoint, so
+the document names neither. OpenID Connect Discovery says it is served as
+`application/json`. The key in the second is the JWK that the `issuer`
+operation returns. Both files are public, and neither holds anything
+private.
+
+The daemon doesn't serve these and never fetches them. It opens no port to
+the network. The owner publishes the files wherever a static file can be
+served over HTTPS. Whoever can change what the issuer's URL serves can add a
+key there, and a provider that fetches then accepts what that key signs.
+The [threat model](threat-model.md) counts that address as a root of trust.
+
+`grants issuer` with no flags checks what is published, the way a provider
+would see it:
+
+1. It fetches the first document and doesn't follow a redirect.
+2. It checks that `issuer` is the issuer's URL exactly, and that `jwks_uri`
+   is an `https` address.
+3. It fetches the key set from that address, and checks that this machine's
+   key is in it, by its `kid` and by its point.
+
+It exits with status 1 if a provider wouldn't find the key. Two things are
+reported without failing: a first document that isn't served as
+`application/json`, and a key set that holds keys other than this
+machine's. For a name that nothing can fetch it checks nothing, and
+`--write` is refused.
 
 ## 5. What the issuer keeps on disk
 

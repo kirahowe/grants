@@ -76,6 +76,11 @@ kind of secret, and that brought in the value grant, a shorter file, and
 | `grants init` starting a project, from its `.env` or by name | Built. Its questions are tested with scripted answers, and never at a real terminal |
 | The gateway ignoring an offer of HTTP/2 | Built, and tested with the JDK's client at its defaults |
 
+| Added on 2026-11-12 | State |
+| --- | --- |
+| The issuer's address: `grants init` asks for it once, and `status` reports it | Built. The question is tested with scripted answers, and never at a real terminal |
+| `grants issuer`: the two public files, and the check of what is published | Built. The check has fetched only from a local TLS server |
+
 Two things need the owner before anything else can be learned, and
 [handoff.md](handoff.md) lists them in order: one run of the enclave test,
 and `grants init` in finance-aggregator. Until then
@@ -385,6 +390,7 @@ Rules for the build:
 | An Apple Developer Program membership | Milestone 4 | Enrol during milestone 2. Without it there are no fingerprints and the age store stays |
 | What an agent session may still do outside its sandbox | Milestone 3 | As little as possible. Keep pushing and `gh` with the owner. A Codex review is the one worth weighing |
 | Where finance-aggregator's live instance runs | Milestone 4 | A separate clone is the arrangement that holds. Staying in the main working copy keeps the REPL on real data and leaves a known hole |
+| This machine's issuer address | The first `grants init` that registers with a provider, which is the owner's next step in [handoff.md](handoff.md). It can't be changed afterwards | A path under a domain the owner controls, one for each machine. An empty answer gets a name that only a provider handed the key can use |
 | The name | Before anything is published | Open |
 | Whether the unsigned build may hold a live value | Before a project with a live secret in its `.env` can drop the file | Open question 7 in the design. Today the answer is no |
 | Presets, and how `:allow` says "any operation" | Before presets are built | Open question 8 in the design |

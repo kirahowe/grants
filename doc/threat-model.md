@@ -16,6 +16,7 @@ evidence.
 | --- | --- | --- |
 | The owner's console login at each provider | With the owner: a passkey or hardware key | Nothing in this tool. It's the root of trust |
 | Issuer signing key | The Secure Enclave | Hardware. It can't be exported. Who may use it depends on the build |
+| The issuer's published key set, when its address is a real one | A static host the owner chooses | Nothing in this tool. A provider that fetches the key accepts whatever that address serves, so the owner's login at the host is a root of trust beside the console login |
 | Sealed keys with a bound | The laptop's disk, encrypted to an enclave key | They open only on this machine. In the signed build, only the issuer can open them. Each carries a bound at its provider: test mode, a spend cap, or read-only |
 | Sealed values a task reads, with a bound | The laptop's disk, encrypted to an enclave key. While a task that lists one runs, also that task's memory, and its environment if a launcher started it | At rest, the same as a sealed key. In use, nothing: the task holds it. Each carries a bound, as a sealed key does |
 | Sealed live keys (signed build only) | The laptop's disk, encrypted to an enclave key that needs a fingerprint | The same, plus a fingerprint each time a task that uses one starts |
@@ -49,9 +50,19 @@ This has three consequences:
   configure, and applying it requires the owner's login.
 - Losing a laptop exposes no secret. The owner removes the old laptop's key
   at each provider and registers the new one. A key registered inline is
-  never refreshed, so both steps are done by hand with that same login.
+  never refreshed, so both steps are done by hand with that same login. For
+  a provider that fetches the key, the owner replaces the published key set
+  instead.
 - A stolen console login is out of scope. Protect the login with a passkey
   or a hardware key, and keep its session out of reach of agents.
+
+A provider that fetches the issuer's key has a second root. It trusts
+whatever the issuer's address serves, so whoever can publish there can add a
+key and sign as the machine, from anywhere, for as long as the key stays up.
+The owner's login at that host needs the care a console login gets, and the
+same distance from agents. A provider that is handed the key has only the
+first root, which is why a key is registered inline wherever a provider
+allows it. Known gap 25 has the rest.
 
 ## Trust boundaries
 
@@ -300,7 +311,9 @@ where it began.
 
 This attacker can declare any task of any approved file, so it can use every
 grant that needs no fingerprint, and it can read the developer's own logins.
-In both builds it can't take a key off the machine.
+In both builds it can't take a key off the machine. If one of those logins
+can publish to the issuer's address, it can add a key of its own there, in
+either build (known gap 25).
 
 In the unsigned build it can also go around the issuer. It can use the
 signing key to make an identity for any application and task, open every
@@ -475,6 +488,18 @@ lists it.
     credentials in the copy, because it doesn't list the wrap grant. Code
     that runs unsandboxed could declare the live task instead. One live task
     at a time, and a fingerprint, are what stand in the way.
+25. **A published key set is a second way in.** An issuer with a real
+    address serves its public key from a host the owner picks, and a
+    provider that fetches the key accepts any key it finds there. A static
+    site is usually deployed with a login kept on the laptop, such as a
+    `git` remote or a hosting CLI, and unsandboxed code running as the
+    developer can use it, in either build. In the unsigned build that code
+    can already sign with the machine's key while it runs. By publishing a
+    key of its own it could go on signing after it has lost the machine,
+    which is what the enclave was there to prevent. `grants issuer` reports any key in the set that isn't this
+    machine's, and only when the owner runs it. A provider that is handed
+    the key isn't exposed to this, and no provider that fetches is
+    supported yet, so nothing has to be published today.
 
 ## How to decide what to change
 
