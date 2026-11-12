@@ -1,6 +1,6 @@
 # What was checked
 
-Status: 2026-11-11.
+Status: 2026-11-12.
 
 The [design](design.md) rests on claims about Apple's platform, two agent
 harnesses, several providers, and the applications it has to serve. This
@@ -115,6 +115,12 @@ of this was tested directly.
 | OpenAI accepts a custom issuer with an inline key | Partly. The route with an uploaded key set is documented for SPIFFE. For other issuers its guide says to contact support, and Codex's federation is a beta | Read |
 | OpenAI accepts ES256 | Open. Only one example uses it | Read |
 | Fly's identity is in a form Anthropic accepts | Yes. Its issuer serves a public discovery document and signs with RS256 | Tested by fetching it |
+| AWS can trust an issuer on a laptop | Only one with a public address. Its page asks for a "publicly available" `https` URL, with a path allowed and no port, that serves a discovery document naming a `jwks_uri`. It lists ES256 among the algorithms it takes | Read on 2026-11-12. Not tried |
+| Azure accepts ES256 | Not as a supported case. Its page says only RS256 is supported, and that other algorithms "may work, but haven't been tested" | Read on 2026-11-12 |
+| Google Cloud can be given an issuer's key set as a file | Open. A search summary of its page says so. The page wasn't read | Open |
+| A vendor that follows Vercel's guide fetches an issuer's keys | Yes. The guide verifies with `jose.createRemoteJWKSet` against `/.well-known/jwks` under the issuer, and OIDC UI's page says its verifier "discovers the issuer's JWKS" | Read on 2026-11-12, for the guide. OIDC UI's page came as a summary, and the verifier's source wasn't read |
+| Such a vendor accepts an issuer other than Vercel's, and ES256 | Open. OIDC UI has a form for any OIDC issuer. No vendor's own implementation was looked at | Open |
+| `grants issuer` reports what a provider would find at the issuer's address | Against a local TLS server, yes: nothing published, a document written for another address, a key set without the machine's key, a redirect, and a host that doesn't serve the document as JSON | Tested on 2026-11-12 by the command's own tests. Never run against a real host |
 | Plaid takes its credentials as headers | The Java SDK sends both as headers and nothing in the body | Tested with plaid-java 35.0.0. Whether Plaid's servers accept headers on every endpoint is open |
 
 ## The gateway's building blocks

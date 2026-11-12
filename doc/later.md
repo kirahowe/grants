@@ -1,6 +1,6 @@
 # Later
 
-Status: notes, 2026-11-11. Nothing here is planned yet.
+Status: notes, 2026-11-12. Nothing here is planned yet.
 
 The [design](design.md) describes what grants does first. This document
 keeps the parts of the earlier design that were set aside, so the thinking
@@ -137,7 +137,52 @@ The daemon's `register` operation, its stored ids, and its messages are
 shaped for Anthropic's four ids. Each of those would become a map the
 provider's entry describes.
 
+A provider can take the identity in two forms, and the kind should cover
+both:
+
+- In an exchange, the issuer trades the signed token at the provider's
+  token endpoint for a credential, and the gateway attaches that. Anthropic
+  does this with the JWT bearer grant, and OpenAI with token exchange.
+- Without one, the provider accepts the signed token itself as the bearer
+  credential and checks it against a trust policy: the issuer, the
+  audience, and the subject. Vercel's guide for an API that accepts its
+  tokens teaches this form, so it is what a vendor adding OIDC for Vercel's
+  deadline is likely to build. For grants it is the smaller of the two: an
+  `:http` grant whose header carries a fresh identity for the grant's
+  audience, with nothing sealed and nothing exchanged.
+
+A provider of the second form usually fetches the issuer's key, so the
+machine's issuer needs a real address. The design's section "An issuer a
+provider can fetch" covers that part, and it is built.
+
 What would bring it back: a second provider that accepts a laptop's issuer.
+[prior-art.md](prior-art.md#vercels-deadline-for-long-lived-keys) records
+why one is likely soon. Whether such a vendor accepts an issuer other than
+Vercel's, and a token signed with ES256, is the thing to check first.
+
+## Short-lived credentials for a cloud's SDK
+
+AWS, Google Cloud, and Azure accept an outside issuer today, so their keys
+could go without any vendor changing anything. Their SDKs sign each request
+or fetch tokens inside the application's process, and a gateway has nothing
+to attach. Such a key is a value grant today: long-lived, and held by the
+task.
+
+The alternative is for the issuer to do the exchange and give the task a
+credential that lasts minutes, through whatever the SDK already has for
+taking one from outside. That is a credential a task holds on a laptop,
+which the design decided against for a key in a header. Here it would
+replace a long-lived secret the task already holds, so it is a step up and
+not a step back.
+
+Three things are known to stand in the way. AWS fetches the issuer's key,
+so the machine needs a real address. Azure's page says only RS256 is
+supported, and an enclave key signs ES256. And each SDK's way of taking a
+credential from outside has to be read and tried, which hasn't been done
+for any of the three.
+
+What would bring it back: an application that uses one of the three clouds.
+None of the owner's does.
 
 ## Budgets and rules on request bodies
 
@@ -185,6 +230,7 @@ gives a workload an identity and where it keeps secrets.
 | AWS, Google Cloud  | The platform's own                                    | The library exchanges it        | The platform's secret manager |
 | GitHub Actions     | An OIDC token                                         | The library exchanges the token | Actions secrets               |
 | Cloudflare Workers | None yet                                              | Not available                   | Worker secrets                |
+| Vercel             | An OIDC token, in a request header for a function     | Vercel's own SDK and Vercel Connect do it | Vercel's environment variables |
 
 A grant that can't federate on its target reads the platform's secret store.
 Each slot maps to one secret, named after the grant and the slot. A Worker
@@ -209,6 +255,12 @@ Three things the review settled for when this is built:
   the environment.
 - A grant can't name its own secret. With a name override, a merged change
   could point one grant at another grant's secret and send it to a new host.
+
+The same binary doesn't reach every target. A function on Vercel and a
+Worker have no process for `grants run` to start. There the platform's own
+SDK is what runs in production, and an application's code would differ
+between a laptop and a deploy, which the design's seventh principle says it
+shouldn't. Nothing here answers that yet.
 
 Fly's identity is already known to fit. Its issuer serves a public discovery
 document and signs with RS256, which Anthropic accepts, and its subject has
@@ -260,6 +312,12 @@ operating system's key store would be replaced.
 Each laptop registers its own key with every provider. Two laptops is a
 list, and a team is a longer one. A shared issuer for a team would fix that
 and hasn't been designed.
+
+For a provider that fetches the issuer's key, a published key set can hold
+several machines' keys under one address. Adding a machine would then be one
+more key in a file, with nothing to do at the provider. Every machine in the
+set could sign as every other. `grants issuer --write` writes one machine's
+key and replaces the file, so sharing an address isn't supported.
 
 ## Decoy credentials
 
