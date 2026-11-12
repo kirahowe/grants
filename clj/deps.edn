@@ -7,5 +7,5 @@
  ;;; The tests build the daemon with `go build` and run it, so Go has to be
  ;;; on the PATH.
  {:test {:extra-paths ["test"]
-         :extra-deps {com.kirahowe/volley {:mvn/version "0.1.0-alpha.1"}}
+         :extra-deps {com.kirahowe/volley {:mvn/version "0.1.0-alpha.2"}}
          :main-opts ["-m" "volley.main"]}}}
