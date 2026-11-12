@@ -26,7 +26,7 @@ const agentLabel = "com.kirahowe.grants"
 // things and asks for secrets.
 func initProject(args []string) error {
 	flags := flag.NewFlagSet("grants init", flag.ContinueOnError)
-	issuerURL := flags.String("issuer-url", "", "the URL this machine's issuer is known by, if a provider needs one under a real domain. It can't be changed later")
+	issuerURL := flags.String("issuer-url", "", "the address of this machine's issuer, in place of being asked for it. It can't be changed later")
 	from := flags.String("from", "", "when starting a project: the .env file to take its secrets from. Without it, the directory's own .env is used if there is one")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return exitStatus(2)
@@ -71,8 +71,17 @@ func initProject(args []string) error {
 	if err := conn.call(5*time.Second, &st, "status", "dir", dir); err != nil {
 		return err
 	}
+	// The issuer gets its address the first time a grant needs a provider
+	// to trust this machine. That is the one moment it can be chosen.
+	chosen := st.Issuer != "" || *issuerURL != ""
 	for _, g := range st.Grants {
 		if g.Problem != nil && g.Problem.Code == "not_registered" {
+			if !chosen {
+				if *issuerURL, err = askIssuerURL(in, os.Stdout); err != nil {
+					return err
+				}
+				chosen = true
+			}
 			if err := registerAnthropic(in, conn, dir, st.App, g.Name, *issuerURL); err != nil {
 				return err
 			}

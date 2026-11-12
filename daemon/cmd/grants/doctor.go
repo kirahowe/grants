@@ -33,6 +33,7 @@ type slot struct {
 type status struct {
 	Build  string `json:"build"`
 	Daemon string `json:"daemon"`
+	Issuer string `json:"issuer"` // empty until this machine's issuer has an address
 	Tasks  []struct {
 		App   string `json:"app"`
 		Task  string `json:"task"`

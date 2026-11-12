@@ -300,6 +300,11 @@ func TestIssuerRegisterTestStatus(t *testing.T) {
 	d := start(t)
 	c := d.hello(t)
 
+	// Asking what the issuer is called is what gives it a name, so status
+	// is how a command finds out that it has none yet.
+	if before := c.send(`{"id":0,"op":"status"}`); before.Error != nil || before.OK["issuer"] != nil {
+		t.Errorf("status before the issuer has a URL: %+v %+v", before.OK, before.Error)
+	}
 	a := c.send(`{"id":1,"op":"issuer"}`)
 	if a.Error != nil {
 		t.Fatalf("%+v", a.Error)
@@ -314,6 +319,9 @@ func TestIssuerRegisterTestStatus(t *testing.T) {
 	}
 	c.wantError(`{"id":3,"op":"issuer","url":"https://elsewhere.example/x"}`, "bad_request")
 	c.wantError(`{"id":3,"op":"issuer","url":"http://plain.example/x"}`, "bad_request")
+	if after := c.send(`{"id":3,"op":"status"}`); after.OK["issuer"] != url {
+		t.Errorf("status says the issuer is %v, want %s", after.OK["issuer"], url)
+	}
 
 	dir := `"dir":"` + d.project + `"`
 	status := c.send(`{"id":4,"op":"status",` + dir + `}`)

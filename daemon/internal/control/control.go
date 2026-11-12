@@ -223,6 +223,7 @@ type (
 	statusReply struct {
 		Build  string       `json:"build"`
 		Daemon string       `json:"daemon"`
+		Issuer string       `json:"issuer,omitzero"` // absent until the machine's issuer has a URL
 		Tasks  []taskReply  `json:"tasks"`
 		App    string       `json:"app,omitzero"`
 		Grants []grantReply `json:"grants,omitzero"`
@@ -437,7 +438,7 @@ func (s *Server) register(req registerRequest) (any, *fault) {
 }
 
 func (s *Server) status(req statusRequest) (any, *fault) {
-	out := statusReply{Build: s.Issuer.Build(), Daemon: s.Version, Tasks: []taskReply{}}
+	out := statusReply{Build: s.Issuer.Build(), Daemon: s.Version, Issuer: s.Store.Issuer(), Tasks: []taskReply{}}
 	for _, t := range s.Issuer.Tasks() {
 		out.Tasks = append(out.Tasks, taskReply{t.App, t.Task, t.Dir, t.Since.UTC().Format("2006-01-02T15:04:05Z")})
 	}

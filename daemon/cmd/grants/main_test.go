@@ -244,7 +244,7 @@ func TestDoctorAndLog(t *testing.T) {
 func TestNoDaemon(t *testing.T) {
 	m := newMachineWith(t, sealProjectFile)
 	stop(m.daemon)
-	for _, args := range [][]string{{"doctor"}, {"log"}, {"run", "--", "true"}, {"seal", ":mail"}} {
+	for _, args := range [][]string{{"doctor"}, {"log"}, {"run", "--", "true"}, {"seal", ":mail"}, {"issuer"}} {
 		out, code := m.grants("", args...)
 		if code != 1 || !strings.Contains(out, "isn't running") || !strings.Contains(out, "grants init") {
 			t.Errorf("grants %v with no daemon: status %d\n%s", args, code, out)

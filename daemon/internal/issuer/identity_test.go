@@ -119,3 +119,56 @@ func TestThumbprint(t *testing.T) {
 		t.Errorf("jwk %+v", jwk)
 	}
 }
+
+func TestIssuerURL(t *testing.T) {
+	for _, ok := range []string{
+		"https://id.example.com",
+		"https://id.example.com/laptop",
+		"https://kira.github.io/id/laptop",
+		NewIssuerURL(),
+	} {
+		if err := CheckIssuerURL(ok); err != nil {
+			t.Errorf("%s was refused: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{
+		"http://id.example.com/laptop",
+		"https://id.example.com/",        // a provider compares it byte for byte
+		"https://id.example.com/laptop/", // and the documents' addresses add to it
+		"https://id.example.com/laptop?x=1",
+		"https://id.example.com/laptop#x",
+		"https://kira@id.example.com/laptop",
+		"https://id.example.com/a b",
+		"id.example.com/laptop",
+		"",
+	} {
+		if err := CheckIssuerURL(bad); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+
+	if made := NewIssuerURL(); Fetchable(made) || made == NewIssuerURL() {
+		t.Errorf("a made-up name, %s, has to be one nothing can fetch, and a new one each time", made)
+	}
+	if Fetchable("https://invalid/x") || !Fetchable("https://id.example.com/laptop") || !Fetchable("https://notinvalid/x") {
+		t.Error("Fetchable goes by the .invalid domain and nothing else")
+	}
+}
+
+// The discovery document has the members AWS's page on OIDC providers says
+// it reads, and names the key set beside it.
+func TestDiscovery(t *testing.T) {
+	doc, err := json.Marshal(NewDiscovery("https://id.example.com/laptop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"issuer":"https://id.example.com/laptop",` +
+		`"jwks_uri":"https://id.example.com/laptop/.well-known/jwks.json",` +
+		`"claims_supported":["aud","exp","iat","iss","jti","sub"],` +
+		`"response_types_supported":["id_token"],` +
+		`"subject_types_supported":["public"],` +
+		`"id_token_signing_alg_values_supported":["ES256"]}`
+	if string(doc) != want {
+		t.Errorf("the discovery document is\n%s\nwant\n%s", doc, want)
+	}
+}

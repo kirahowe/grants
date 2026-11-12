@@ -18,6 +18,8 @@ them in the clear on disk.
                                    start one, from the project's .env if it has one
   grants doctor                    Say what works and what doesn't, with the fix for each
   grants seal <grant>              Put the secret for one grant on this machine
+  grants issuer [--write dir]      Show this machine's issuer and check what is published at its
+                                   address. With --write, make the two public files to publish there
   grants log [-n lines]            Show what the issuer did recently
   grants run [task] -- command     Run a command as a task
   grants version
@@ -41,6 +43,8 @@ func main() {
 		err = doctor(args)
 	case "seal":
 		err = sealCommand(args)
+	case "issuer":
+		err = issuerCommand(args)
 	case "log":
 		err = showLog(args)
 	case "init":
