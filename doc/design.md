@@ -17,6 +17,7 @@ This document describes how grants works. The other documents cover the rest:
 - [later.md](later.md) keeps the parts of the earlier design that aren't
   planned yet.
 - [prior-art.md](prior-art.md) records what other products and providers do.
+- [attacks.md](attacks.md) collects real attacks the design has to consider.
 
 ## The problem
 

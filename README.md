@@ -33,6 +33,8 @@ The documents:
 - [`doc/later.md`](doc/later.md) keeps the parts that aren't planned yet.
 - [`doc/prior-art.md`](doc/prior-art.md) surveys what other products and
   providers do.
+- [`doc/attacks.md`](doc/attacks.md) collects real attacks the design has
+  to consider.
 - [`spike/`](spike/) holds small checks that answer questions the plan
   depends on.
 
