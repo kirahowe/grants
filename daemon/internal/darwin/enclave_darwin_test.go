@@ -59,10 +59,21 @@ func TestEnclaveKey(t *testing.T) {
 		t.Error("two keys share a public key")
 	}
 
+	// Opening reads the public key out of the stored form and may not reach
+	// the enclave, so a damaged form is allowed to open. It must not sign.
 	damaged := append([]byte(nil), stored...)
 	damaged[len(damaged)/2] ^= 0xFF
-	if _, err := (Enclave{}).Open(damaged); err == nil {
-		t.Error("a damaged stored form opened")
+	if key, err := (Enclave{}).Open(damaged); err != nil {
+		t.Logf("a damaged stored form was refused at open: %v", err)
+	} else {
+		t.Logf("a damaged stored form opened; same public key: %v", key.Public().Equal(first.Public()))
+		if sig, err := key.Sign(message); err != nil {
+			t.Logf("and was refused at sign: %v", err)
+		} else if len(sig) == 64 && ecdsa.Verify(first.Public(), digest[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])) {
+			t.Error("a damaged stored form signed as the original key")
+		} else {
+			t.Error("a damaged stored form signed")
+		}
 	}
 	if _, err := (Enclave{}).Open(nil); err == nil {
 		t.Error("an empty stored form opened")
